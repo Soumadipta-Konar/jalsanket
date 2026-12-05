@@ -8,7 +8,8 @@
   <img src="https://img.shields.io/badge/Seva%20First%20Challenge-Disaster%20Management%20%26%20Safety-0B3D6E?style=for-the-badge" alt="Seva First Innovation Challenge">
   <img src="https://img.shields.io/badge/Lead%20Time-1--3%20Days%20Ahead-0284C7?style=for-the-badge" alt="1-3 days lead time">
   <img src="https://img.shields.io/badge/Data%20Leakage-0%20(Pytest%20Verified)-166534?style=for-the-badge" alt="Zero data leakage">
-  <img src="https://img.shields.io/badge/Tests-25%20Passed-15803D?style=for-the-badge" alt="25 tests passed">
+  <img src="https://img.shields.io/badge/Tests-Pytest%20%2B%20Playwright%20Verified-15803D?style=for-the-badge" alt="Automated Tests Verified">
+  <img src="https://github.com/Soumadipta-Konar/jalsanket/actions/workflows/ci.yml/badge.svg?branch=v2" alt="CI Status">
   <img src="https://img.shields.io/badge/Languages-BN%20%7C%20HI%20%7C%20BHO%20%7C%20MAI%20%7C%20EN-6D28D9?style=for-the-badge" alt="5 alert languages">
   <img src="https://img.shields.io/badge/License-MIT-CA8A04?style=for-the-badge" alt="MIT License">
 </p>
@@ -25,10 +26,10 @@
 
 <video src="jalsanket.mp4" width="100%" controls playsinline></video>
 
-> **[Watch / Download JalSanket Demo Video (`jalsanket.mp4`)](https://github.com/Soumadipta-Konar/jalsanket/blob/main/jalsanket.mp4)** — 20-second walkthrough covering the 4 river basins, `2021–2025` flood replay mode, and 2-segment multilingual village SMS.
+> **[Watch / Download JalSanket Demo Video (`jalsanket.mp4`)](https://github.com/Soumadipta-Konar/jalsanket/blob/main/jalsanket.mp4)** — 20-second walkthrough covering the 4 river basins, historical flood replay mode, and 2-segment multilingual village SMS.
 
 <p align="center">
-  <img src="https://readme-typing-svg.demolab.com/?font=JetBrains+Mono&size=15&pause=1300&color=38BDF8&center=true&vCenter=true&width=880&lines=1-3+Day+River+Discharge+Forecasts+(t%2B1d%2C+t%2B2d%2C+t%2B3d)+for+Kosi%2C+Gandak%2C+Darakeswar+%26+Damodar;Strictly+Causal+ML+Features+(%E2%89%A4+t)+%2B+Pre-Test+Gumbel+Thresholds+(1984-2020);Monotonic+Non-Crossing+%5Bp10%2C+p90%5D+Uncertainty+Ribbons+%26+Persistence+Benchmarks;Everyday+3-Tab+UI+(EN%2FHI%2FBN)+%2B+UCS-2+Safe+Village+SMS+(%E2%89%A4134+chars)+in+5+Languages" alt="JalSanket Typing Highlights">
+  <img src="https://readme-typing-svg.demolab.com/?font=JetBrains+Mono&size=15&pause=1300&color=38BDF8&center=true&vCenter=true&width=880&lines=1-3+Day+River+Discharge+Forecasts+(t%2B1d%2C+t%2B2d%2C+t%2B3d)+for+Kosi%2C+Gandak%2C+Darakeswar+%26+Damodar;31+Causal+Features+(%E2%89%A4+t)+%2B+Walk-Forward+(2010-2026)+%2B+LOYO+CV;Monotonic+Non-Crossing+%5Bp10%2C+p90%5D+Uncertainty+Ribbons+%26+Persistence+%2B+Ridge+Baselines;4-Tab+PWA+UI+(EN%2FHI%2FBN)+%2B+UCS-2+Safe+Village+SMS+(%E2%89%A4134+chars)+in+5+Languages" alt="JalSanket Typing Highlights">
 </p>
 
 ---
@@ -36,7 +37,7 @@
 > [!IMPORTANT]
 > **Prototype & Hydrology Honesty Disclosure:**
 > - **Complementary Layer Only:** JalSanket does **not** replace **CWC**, **IMD**, **NDMA**, **SACHET**, **C-Flood**, or District Administration authorities. Always follow official advisories and emergency helpline **112**.
-> - **Modelled Data, Not Physical Gauges:** All discharge values come from **Copernicus GloFAS v4 via Open-Meteo** (~0.05° / ~5 km grid). Backtests (`2021–2025`) evaluate against **GloFAS reanalysis**, never against CWC physical gauge readings.
+> - **Modelled Data, Not Physical Gauges:** All discharge values come from **Copernicus GloFAS v4 via Open-Meteo** (~0.05° / ~5 km grid; non-null records start `1997-01-01`). Walk-Forward (`2010–2026`) & LOYO (`1998–2026`) backtests evaluate against **GloFAS reanalysis**, never against CWC physical gauge readings.
 > - **Simulated SMS & Pre-Pilot Stage:** SMS delivery uses **`MockProvider`** by default (`Twilio` and India DLT `MSG91` adapters are disabled stubs in `.env.example`). Alert templates remain marked `DRAFT - needs native-speaker review`, and a **3–4 village pilot is planned for the 2027 monsoon**.
 
 ---
@@ -46,8 +47,8 @@
 - [1. Problem & Community Value](#-1-problem--community-value)
 - [2. Animated System Architecture](#-2-animated-system-architecture)
 - [3. System, ML & User Flowcharts (Mermaid)](#-3-system-ml--user-flowcharts)
-- [4. Monitored River Checkpoints & Pre-Test Thresholds](#-4-monitored-river-checkpoints--pre-test-thresholds)
-- [5. Out-of-Sample Backtest Matrix (2021–2025)](#-5-out-of-sample-backtest-matrix-20212025)
+- [4. Monitored River Checkpoints & Production Gumbel Thresholds](#-4-monitored-river-checkpoints--production-gumbel-thresholds)
+- [5. Walk-Forward Evaluation Matrix (2010–2026)](#-5-walk-forward-evaluation-matrix-20102026)
 - [6. Everyday User Portal & Multilingual Alerts](#-6-everyday-user-portal--multilingual-alerts)
 - [7. Known Limitations & 2027 Pilot Roadmap](#-7-known-limitations--2027-pilot-roadmap)
 - [8. Local Setup &amp; Reproducibility](#-8-local-setup--reproducibility)
@@ -64,7 +65,7 @@ Rural communities along the **Kosi and Gandak in Bihar** and the **Darakeswar an
 | **Short Reaction Window** | Forecasts river discharge **1 to 3 days ahead** (`t+1d`, `t+2d`, `t+3d`) so families have time to move cattle, grain, elderly members, and documents. |
 | **False Certainty from Single Numbers** | Outputs monotonic **`[p10, p90]` uncertainty bounds** (`p10 <= point <= p90`) alongside Watch / Warning / Danger levels. |
 | **Language & Feature-Phone Barriers** | Drafts plain, community-advisory alerts in **Bengali, Hindi, Bhojpuri, Maithili, and English** strictly under **$\le 134$ characters (2 UCS-2 SMS segments)** plus browser voice preview. |
-| **Dry-Season Testing & Overwhelming Dashboards** | Provides a simple **3-tab portal** (`Flood Status`, `Village Alerts`, `Accuracy & Info`) with collapsed technical dropdowns, **3-day plain-language outlook cards**, and **2021–2025 Replay Hindcast Mode**. |
+| **Dry-Season Testing & Offline Resilience** | Provides a lightweight **4-tab PWA portal** (`Flood Status`, `Village Alerts`, `Learn & Guides`, `Accuracy & Info`) with offline/cached fallback snapshots, **3-day plain-language outlook cards**, and **2010–2026 Replay Hindcast Mode**. |
 
 ---
 
@@ -89,11 +90,11 @@ flowchart LR
 
     subgraph ML["2. Offline Training & Calibration (ml/)"]
         B1["ml/snap.py<br/>5x5 River Channel Snap"]
-        B2["ml/fetch.py<br/>1984-2025 Daily CSVs"]
-        B3["ml/thresholds.py<br/>Pre-Test Gumbel (1984-2020)"]
-        B4["ml/features.py<br/>21 Causal Features (<= t)"]
-        B5["ml/train.py<br/>HGBR Point + q10/q50/q90"]
-        B6["ml/evaluate.py<br/>2021-2025 Backtest + Model Card"]
+        B2["ml/fetch.py<br/>1997-2026 Daily CSVs"]
+        B3["ml/thresholds.py<br/>Gumbel Thresholds (1997-2026)"]
+        B4["ml/features.py<br/>31 Causal Features (<= t)"]
+        B5["ml/train.py<br/>HGBR Point + q10/q50/q90 + Ridge"]
+        B6["ml/evaluate.py<br/>Walk-Forward (2010-2026) & LOYO"]
         B1 --> B2 --> B3
         B2 --> B4 --> B5 --> B6
     end
@@ -177,39 +178,39 @@ sequenceDiagram
 
 ---
 
-## 4. Monitored River Checkpoints & Pre-Test Thresholds
+## 4. Monitored River Checkpoints & Production Gumbel Thresholds
 
-Stations were snapped to active **GloFAS v4** river channel cells via `ml/snap.py` (with `darakeswar_arambagh` anchored upstream of the Mundeswari–Damodar confluence so Darakeswar and Lower Damodar maintain distinct hydrographs, correlation `0.7712`). Gumbel return-period thresholds are calibrated strictly on **pre-test years (`1984–2020`, 37 annual maxima)** to prevent test leakage:
+Stations were snapped to active **GloFAS v4** river channel cells via `ml/snap.py` (with `darakeswar_arambagh` anchored upstream of the Mundeswari–Damodar confluence so Darakeswar and Lower Damodar maintain distinct hydrographs). Gumbel return-period thresholds below are fit on real non-null GloFAS v4 records (**`1997-01-01` to `2026-12-04`**, 30 years):
 
 | Station ID | River | District, State | Snapped Coords | Watch (2-Yr) | Warning (5-Yr) | Danger (20-Yr) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `darakeswar_arambagh` | Darakeswar | Hooghly, WB | `22.925°N, 87.725°E` | `284.1 m³/s` | `572.0 m³/s` | `945.4 m³/s` |
-| `damodar_udaynarayanpur` | Damodar | Howrah, WB | `22.725°N, 87.875°E` | `829.0 m³/s` | `1,625.3 m³/s` | `2,658.3 m³/s` |
-| `kosi_kursela` | Kosi | Katihar, Bihar | `25.475°N, 87.275°E` | `34,792.8 m³/s` | `54,672.1 m³/s` | `87,518.1 m³/s` |
-| `gandak_hajipur` | Gandak | Vaishali, Bihar | `25.625°N, 85.125°E` | `28,628.5 m³/s` | `43,753.4 m³/s` | `70,145.2 m³/s` |
+| `darakeswar_arambagh` | Darakeswar | Hooghly, West Bengal | `22.925°N, 87.725°E` | `497.0 m³/s` | `772.0 m³/s` | `1,128.7 m³/s` |
+| `damodar_udaynarayanpur` | Damodar | Howrah, West Bengal | `22.725°N, 87.875°E` | `1,372.1 m³/s` | `2,174.9 m³/s` | `3,216.2 m³/s` |
+| `kosi_kursela` | Kosi | Katihar, Bihar | `25.475°N, 87.275°E` | `49,303.8 m³/s` | `58,516.0 m³/s` | `71,095.7 m³/s` |
+| `gandak_hajipur` | Gandak | Vaishali, Bihar | `25.625°N, 85.125°E` | `39,163.2 m³/s` | `47,231.1 m³/s` | `57,696.7 m³/s` |
 
 ---
 
-## 5. Out-of-Sample Backtest Matrix (2021–2025)
+## 5. Walk-Forward Evaluation Matrix (`2010–2026`)
 
-Evaluated strictly out-of-sample across **1,823 test days (`2021–2025`)** against **GloFAS v4 reanalysis** after config selection on `2017–2020` and pre-test fitting on `1984–2020`:
+Evaluated across **17 Walk-Forward test years (`2010–2026`)** against **GloFAS v4 reanalysis** (`all_history` window, `direct` formulation, per-fold causal Gumbel thresholds). Full per-year breakdowns, LOYO (`1998–2026`), event hit rates, and the `2021–2025` Legacy Split appendix live in [docs/model_card.md](docs/model_card.md):
 
-| Station | Horizon | NSE (ML / Persist) | Jun–Oct NSE (ML / Persist) | RMSE (m³/s) | p10–p90 Cov. (All / Monsoon) | Mean Width (m³/s) | Watch CSI | Warning CSI |
+| Station | Horizon | NSE (ML / Persist / Ridge) | Jun–Oct NSE (ML / Persist) | RMSE (m³/s) | p10–p90 Cov. (All / Monsoon) | Mean Width (m³/s) | Watch CSI | Warning CSI |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Darakeswar at Arambagh** | `t+1d` | **0.900** / 0.872 | **0.864** / 0.825 | 31.0 | 78.1% / 75.2% | 36.3 | 0.59 | 0.38 |
-| **Darakeswar at Arambagh** | `t+2d` | **0.790** / 0.665 | **0.714** / 0.540 | 45.0 | 78.8% / 76.2% | 44.6 | 0.43 | 0.00 |
-| **Darakeswar at Arambagh** | `t+3d` | **0.696** / 0.519 | **0.582** / 0.337 | 54.1 | 76.9% / 76.1% | 39.9 | 0.28 | 0.00 |
-| **Damodar near Udaynarayanpur** | `t+1d` | **0.971** / 0.976 | **0.961** / 0.968 | 69.0 | 79.0% / 79.2% | 171.9 | 0.94 | 0.65 |
-| **Damodar near Udaynarayanpur** | `t+2d` | **0.935** / 0.929 | **0.915** / 0.907 | 102.1 | 78.9% / 80.7% | 205.3 | 0.88 | 0.25 |
-| **Damodar near Udaynarayanpur** | `t+3d` | **0.899** / 0.876 | **0.865** / 0.835 | 127.8 | 76.4% / 78.0% | 194.7 | 0.85 | 0.03 |
-| **Kosi near Kursela** | `t+1d` | **0.999** / 0.997 | **0.996** / 0.992 | 572.1 | 83.7% / 80.5% | 4,954.7 | 0.96 | 0.80 |
-| **Kosi near Kursela** | `t+2d` | **0.995** / 0.989 | **0.986** / 0.971 | 1,103.1 | 84.7% / 80.1% | 9,489.3 | 0.90 | 0.65 |
-| **Kosi near Kursela** | `t+3d` | **0.989** / 0.977 | **0.971** / 0.942 | 1,601.2 | 82.8% / 78.4% | 7,520.8 | 0.85 | 0.47 |
-| **Gandak at Hajipur** | `t+1d` | **0.998** / 0.996 | **0.996** / 0.992 | 532.9 | 84.0% / 82.1% | 3,575.7 | 0.94 | 0.72 |
-| **Gandak at Hajipur** | `t+2d` | **0.994** / 0.987 | **0.985** / 0.971 | 973.5 | 81.2% / 79.6% | 4,502.1 | 0.91 | 0.65 |
-| **Gandak at Hajipur** | `t+3d` | **0.986** / 0.974 | **0.968** / 0.942 | 1,442.9 | 82.0% / 79.7% | 4,902.8 | 0.86 | 0.43 |
+| **Darakeswar at Arambagh** | `t+1d` | **0.9307** / 0.8892 / -155.8365 | **0.9068** / 0.8516 | 21.9 | 84.4% / 83.8% | 41.9 | 0.66 | 0.00 |
+| **Darakeswar at Arambagh** | `t+2d` | **0.8052** / 0.7019 / -111.9960 | **0.7384** / 0.5990 | 36.7 | 81.3% / 82.7% | 43.6 | 0.17 | 0.00 |
+| **Darakeswar at Arambagh** | `t+3d` | **0.7121** / 0.5657 / -62.3738 | **0.6112** / 0.4142 | 44.6 | 80.3% / 82.1% | 44.3 | 0.00 | 0.00 |
+| **Damodar near Udaynarayanpur** | `t+1d` | **0.9850** / 0.9775 / -154.3189 | **0.9804** / 0.9710 | 40.5 | 84.5% / 85.0% | 173.9 | 0.81 | 0.33 |
+| **Damodar near Udaynarayanpur** | `t+2d` | **0.9619** / 0.9312 / -374.3391 | **0.9502** / 0.9104 | 64.7 | 82.8% / 84.9% | 179.3 | 0.69 | 0.17 |
+| **Damodar near Udaynarayanpur** | `t+3d` | **0.9247** / 0.8798 / -370.8460 | **0.9006** / 0.8425 | 90.9 | 81.3% / 82.2% | 183.7 | 0.55 | 0.00 |
+| **Kosi near Kursela** | `t+1d` | **0.9983** / 0.9970 / 0.9167 | **0.9962** / 0.9933 | 629.9 | 84.5% / 84.0% | 8547.6 | 0.92 | 0.57 |
+| **Kosi near Kursela** | `t+2d` | **0.9946** / 0.9890 / 0.8944 | **0.9880** / 0.9757 | 1115.3 | 82.4% / 81.7% | 7659.3 | 0.79 | 0.26 |
+| **Kosi near Kursela** | `t+3d` | **0.9884** / 0.9779 / 0.8799 | **0.9740** / 0.9508 | 1638.9 | 80.6% / 80.0% | 7115.6 | 0.64 | 0.15 |
+| **Gandak at Hajipur** | `t+1d` | **0.9974** / 0.9968 / 0.9203 | **0.9946** / 0.9935 | 631.5 | 86.2% / 85.3% | 6941.0 | 0.93 | 0.56 |
+| **Gandak at Hajipur** | `t+2d` | **0.9939** / 0.9882 / 0.9136 | **0.9875** / 0.9761 | 962.3 | 83.6% / 82.9% | 6335.8 | 0.84 | 0.38 |
+| **Gandak at Hajipur** | `t+3d` | **0.9881** / 0.9762 / 0.9068 | **0.9756** / 0.9516 | 1343.2 | 80.8% / 78.9% | 5872.8 | 0.73 | 0.18 |
 
-- **Honest Persistence Check:** At `t+1d`, persistence remains slightly stronger on DVC-regulated `Damodar near Udaynarayanpur` (`0.976` vs `0.971` NSE), while ML beats persistence across **8/8** station-horizon pairs at `t+2d` and `t+3d`. All intervals have `0` quantile crossing violations (`docs/model_card.md`).
+- **Honest Walk-Forward Check:** With `31` causal features (including snapped upstream channel flow and ERA5 soil moisture), `t+1d..t+3d` ML beats Persistence across **12/12** station-horizon pairs in aggregate `2010–2026` Walk-Forward NSE and achieves `80.3%–86.2%` `[p10, p90]` coverage with `0` quantile crossing violations. However, `Warning`-level CSI drops sharply at `t+2d`–`t+3d` on flashy/dam-regulated Bengal rivers (`0.00` on `Darakeswar` and `t+3d` `Damodar`). See full year-by-year breakdowns, LOYO (`1998–2026`), and the Legacy Split (`2021–2025`) appendix in [docs/model_card.md](docs/model_card.md).
 - **Peak Flood Hindcast Plots:**
 
 ````carousel
@@ -226,10 +227,11 @@ Evaluated strictly out-of-sample across **1,823 test days (`2021–2025`)** agai
 
 ## 6. Everyday User Portal & Multilingual Alerts
 
-- **Simple 3-Tab UX (`web/`):**
-  1. **Flood Status:** Clickable river/area cards → plain-language status answer + 3 everyday action tips + 3-day outlook cards (`Tomorrow`, `Day 2`, `Day 3`), with interactive **River Map (Legend + Permanent Labels + Zoom)**, **Flow Graph & 2021–2025 Replay**, and **Technical Details** tucked inside collapsible dropdowns.
-  2. **Village Alerts (SMS & Voice):** 5-language SMS builder (**Bengali, Hindi, Bhojpuri, Maithili, English**), localized river/village/window placeholders (`<= 134` UCS-2 chars), browser SpeechSynthesis voice preview (`hi-IN` fallback for Bhojpuri/Maithili), plus collapsed operator tools (OTP login, gateway status, phone directory, audit log, and printable **2027 Pilot Field Sheet**).
-  3. **Accuracy & Info:** Plain-English project scope + collapsed backtest matrix, prospective live comparison snapshot log (`/api/forecasts/snapshots`), and 2027 pilot roadmap.
+- **Simple 4-Tab Mobile PWA UX (`web/`):**
+  1. **Flood Status:** Clickable river/area cards + saved **My Village / Area** picker + **Share Status** & printable **Panchayat Notice**, with **3-day outlook cards** and lazy-loaded **River Map**, **2010–2026 Replay Mode**, and **Technical Details**.
+  2. **Village Alerts (SMS & Voice):** 5-language SMS builder (**Bengali, Hindi, Bhojpuri, Maithili, English**, `<= 134` UCS-2 chars), voice preview, two-role OTP sign-in (`admin` compose vs `superadmin` dispatch/directory/template editor/CSV import-export), dry-run guard, and audit log.
+  3. **Learn & Guides (`web/js/learn_data.js`):** Searchable plain-language cards in `EN`/`HI`/`BN` with verified source links (`CWC`, `IMD`, `NDMA`, `Open-Meteo`) and `"Last checked"` dates (`[TO VERIFY]` state helplines).
+  4. **Accuracy & Info:** Plain-English scope, Walk-Forward metrics matrix, daily forecast snapshot log, and 2027 pilot roadmap.
 - **Full Dynamic Localization (`EN` / `HI` / `BN`):** Switching the top-bar language translates UI labels, river/village names, status explanations, tips, 3-day cards, chart legends, and map popups.
 
 ---
@@ -259,11 +261,12 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 ### Reproduce ML Pipeline & Tests
 ```powershell
-python -m ml.thresholds   # Pre-test 1984-2020 Gumbel calibration
-python -m ml.train        # Validation selection + 1984-2020 pre-test fit
-python -m ml.evaluate     # 2021-2025 out-of-sample metrics & docs/model_card.md
-python -m ml.plot_peaks   # Regenerate peak hydrographs
-python -m pytest tests/ -v
+python -m ml.fetch        # Fetch 1997-latest GloFAS + ERA5 + upstream cell CSVs
+python -m ml.thresholds   # Calibrate 1997-2026 Gumbel thresholds
+python -m ml.evaluate     # Rule 4 Walk-Forward (2010-2026), LOYO & production retrain
+python -m ml.generate_reports # Regenerate docs/model_card.md, docs/prototype_summary.md, README tables
+python -m app.refresh_snapshots # Update SQLite snapshots + web/data/fallback_snapshot.json
+python -m pytest -v
 ```
 
 ### Run via Docker
@@ -285,22 +288,28 @@ docker run -d -p 8000:8000 --env-file .env --name jalsanket-app jalsanket:latest
 | `GET` | `/healthz` | Public | Liveness & loaded model status |
 | `GET` | `/api/stations` | Public | Monitored river checkpoints, coordinates & pre-test thresholds |
 | `GET` | `/api/station/{id}/live` | Public | Live/cached GloFAS + Weather feed, 3d ML forecast & rain caveat |
-| `GET` | `/api/station/{id}/replay?asof=YYYY-MM-DD` | Public | Strict `<= asof` historical hindcast (`2021–2025`) & top peaks |
+| `GET` | `/api/station/{id}/replay?asof=YYYY-MM-DD` | Public | Strict `<= asof` historical hindcast (`2010–2026`) & top peaks |
+| `GET` | `/api/config` & `/api/status` | Public | Replay bounds, freshness status, DB schema version & daily SMS counts |
 | `GET` | `/api/forecasts/snapshots` | Public | Deduplicated prospective daily snapshot log (JalSanket vs GloFAS) |
-| `GET` | `/api/metrics` | Public | Full backtest metrics (`NSE`, `RMSE`, `MAE`, coverage, width, `CSI`) |
+| `GET` | `/api/metrics` & `/api/metrics/summary` | Public | Walk-Forward & LOYO metrics + Legacy `2021–2025` summary |
 | `GET` | `/api/providers/status` | Public | Readiness status for Mock, Twilio & MSG91 channels |
 | `POST` | `/api/alerts/preview` | Public | Render 5-language alert & count GSM-7 / UCS-2 segments |
-| `POST` | `/api/auth/request-otp` / `verify-otp` / `logout` | Public | Email-whitelist 6-digit OTP operator authentication |
-| `POST` | `/api/alerts/send` & `/api/alerts/broadcast` | Operator | Dispatch alert (`mock` default; two-step confirmation for live SMS) |
-| `GET` / `POST` / `DELETE` | `/api/subscribers` | Operator | Manage field-officer test phone directory |
-| `GET` | `/api/alerts/log` | Public* | Dispatch audit log (phone numbers masked for public viewers) |
+| `POST` | `/api/auth/request-otp` / `verify-otp` / `logout` | Public | Email-whitelist 6-digit OTP operator authentication (`admin` / `superadmin`) |
+| `POST` | `/api/alerts/send` & `/api/alerts/broadcast` | Superadmin | Dispatch/dry-run alert (`mock` default; `DAILY_SMS_CAP` & freshness guarded) |
+| `GET` / `POST` / `DELETE` | `/api/subscribers` (`/import`, `/export`, `/opt-out`) | Superadmin | Persistent SQLite field directory & CSV sync |
+| `PUT` | `/api/templates` & `/api/stations/{id}/thresholds` | Superadmin | Manage multilingual template review status & station overrides |
+| `GET` | `/api/alerts/log` & `/api/alerts/verification` | Public* | Dispatch audit ledger (phone numbers masked for public viewers) |
 
-**Automated Verification (`25/25` Pytest Tests Passing):**
-- [tests/test_leakage.py](tests/test_leakage.py): Random-$t$ feature truncation & future-perturbation invariance proofs.
-- [tests/test_thresholds.py](tests/test_thresholds.py): Monotonicity, pre-test `1984–2020` calibration, and distinct WB station checks (`corr < 0.90`).
+See full auto-generated schema docs in [docs/API.md](docs/API.md), plus [docs/RUNBOOK.md](docs/RUNBOOK.md), [docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md), [docs/PRIVACY.md](docs/PRIVACY.md), [docs/PILOT_FIELD_GUIDE.md](docs/PILOT_FIELD_GUIDE.md), and [docs/CHANGES.md](docs/CHANGES.md).
+
+**Automated Verification (`tests/` + GitHub Actions CI):**
+- [tests/test_leakage.py](tests/test_leakage.py): Random-$t$ feature truncation, future-perturbation invariance, and Walk-Forward / LOYO `±14d` boundary checks.
+- [tests/test_thresholds.py](tests/test_thresholds.py): Monotonicity, authentic non-synthetic `1997–2026` calibration, and distinct WB station checks (`corr < 0.90`).
 - [tests/test_templates.py](tests/test_templates.py): 5-language rendering across all configured villages, `DRAFT` tags, localized windows, and `<= 2` UCS-2 segment compliance.
-- [tests/test_api.py](tests/test_api.py): Endpoint contracts, `stale_cache` vs `seeded_archive` fallbacks, Day-1 crossing window, rain caveats, interval metrics, and snapshot deduplication.
-- [tests/test_auth_and_sms.py](tests/test_auth_and_sms.py): Email whitelist RBAC, OTP security (live-SMS static-OTP guard), subscriber CRUD, and mocked Twilio HTTP dispatch.
+- [tests/test_models.py](tests/test_models.py): Production bundle `scikit-learn 1.7.2` unpickle check (zero `InconsistentVersionWarning`) & smoke inference.
+- [tests/test_security.py](tests/test_security.py): Production fail-closed `AUTH_SECRET_KEY`, OTP rate limiting (`429`), CSRF double-submit enforcement (`403`), and security headers.
+- [tests/test_api.py](tests/test_api.py) & [tests/test_auth_and_sms.py](tests/test_auth_and_sms.py): Endpoint contracts, two-role RBAC (`admin` vs `superadmin`), dry-run/cap guards, CSV import/export, webhooks, and mocked Twilio dispatch.
+- [tests/test_e2e_mobile.py](tests/test_e2e_mobile.py): Playwright `390x844` headless Chromium user journeys (status, Hindi/Draft banner, Learn search, 2024 replay, OTP send, offline fallback).
 
 ---
 

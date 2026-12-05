@@ -1,8 +1,10 @@
 """
 Authentication & Role-Based Access Control (RBAC) Service for JalSanket.
-Provides email-whitelisted operator authentication using 6-digit OTP verification
-(via SMTP when configured, or server console log in local dev) and HMAC-SHA256
-signed session tokens.
+Supports two operator roles via email whitelisting:
+- admin: compose alerts, preview multilingual templates, view logs
+- superadmin: dispatch/broadcast alerts, manage subscriber directory, update thresholds
+Enforces per-email & per-IP sliding-window rate limiting, HMAC-SHA256 session tokens,
+and fail-closed production secret enforcement.
 """
 
 import base64
@@ -14,14 +16,22 @@ import os
 import secrets
 import smtplib
 import time
+from collections import defaultdict
 from email.message import EmailMessage
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger("jalsanket.auth")
 
 OTP_TTL_SECONDS = 300
 SESSION_TTL_SECONDS = 8 * 3600
 MAX_OTP_ATTEMPTS = 5
+RATE_WINDOW_SECONDS = 600
+MAX_REQUEST_OTP_PER_WINDOW = 5
+MAX_VERIFY_ATTEMPTS_PER_WINDOW = 8
+
+
+class RateLimitError(Exception):
+    """Raised when per-email or per-IP auth rate limits are exceeded."""
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -33,25 +43,63 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
+def is_production_env() -> bool:
+    """True when running in production deployment (not pytest/local dev)."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return False
+    env_mode = os.getenv("ENVIRONMENT", "").strip().lower()
+    render_flag = os.getenv("RENDER", "").strip().lower()
+    return env_mode == "production" or render_flag == "true"
+
+
 class AuthService:
-    """Manages email whitelist validation, OTP challenges, and signed operator sessions."""
+    """Manages email whitelist RBAC, rate-limited OTP challenges, and signed operator sessions."""
 
     def __init__(self) -> None:
         env_secret = os.getenv("AUTH_SECRET_KEY", "").strip()
         if not env_secret or env_secret == "change-me-to-a-long-random-secret":
+            if is_production_env():
+                raise RuntimeError(
+                    "AUTH_SECRET_KEY must be set to a strong random value in production."
+                )
             logger.warning(
                 "AUTH_SECRET_KEY is not set or uses default placeholder; "
-                "using ephemeral per-process secret for session signing."
+                "using ephemeral per-process secret for local session signing."
             )
             env_secret = secrets.token_hex(32)
         self._secret = env_secret.encode("utf-8")
         self._otp_challenges: Dict[str, Dict[str, Any]] = {}
+        self._rate_buckets: Dict[str, List[float]] = defaultdict(list)
 
     @staticmethod
-    def get_whitelist() -> Set[str]:
-        raw = os.getenv("ADMIN_WHITELIST_EMAILS", "admin@jalsanket.local")
-        parsed = {e.strip().lower() for e in raw.split(",") if e.strip()}
-        return parsed or {"admin@jalsanket.local"}
+    def _parse_email_list(raw: str) -> Set[str]:
+        return {e.strip().lower() for e in raw.split(",") if e.strip() and "@" in e}
+
+    @classmethod
+    def get_superadmin_whitelist(cls) -> Set[str]:
+        return cls._parse_email_list(os.getenv("SUPERADMIN_WHITELIST_EMAILS", ""))
+
+    @classmethod
+    def get_whitelist(cls) -> Set[str]:
+        admins = cls._parse_email_list(os.getenv("ADMIN_WHITELIST_EMAILS", "admin@jalsanket.local"))
+        supers = cls.get_superadmin_whitelist()
+        combined = admins | supers
+        return combined or {"admin@jalsanket.local"}
+
+    @classmethod
+    def get_role_for_email(cls, email: str) -> Optional[str]:
+        normalized = email.strip().lower()
+        if not normalized or "@" not in normalized:
+            return None
+        if normalized in cls.get_superadmin_whitelist():
+            return "superadmin"
+        admins = cls._parse_email_list(os.getenv("ADMIN_WHITELIST_EMAILS", "admin@jalsanket.local"))
+        if normalized in admins:
+            return "admin"
+        return None
+
+    def is_whitelisted(self, email: str) -> bool:
+        return self.get_role_for_email(email) is not None
 
     @staticmethod
     def _is_live_sms_armed() -> bool:
@@ -59,11 +107,17 @@ class AuthService:
         msg91_on = os.getenv("MSG91_ENABLED", "false").strip().lower() in ("true", "1", "yes")
         return twilio_on or msg91_on
 
-    def is_whitelisted(self, email: str) -> bool:
-        normalized = email.strip().lower()
-        if not normalized or "@" not in normalized:
-            return False
-        return normalized in self.get_whitelist()
+    def _check_rate_limit(self, key: str, limit: int, window: int = RATE_WINDOW_SECONDS) -> None:
+        now = time.time()
+        hits = [ts for ts in self._rate_buckets[key] if (now - ts) < window]
+        if len(hits) >= limit:
+            self._rate_buckets[key] = hits
+            raise RateLimitError("Too many authentication requests. Please wait before trying again.")
+        hits.append(now)
+        self._rate_buckets[key] = hits
+
+    def reset_rate_limits(self) -> None:
+        self._rate_buckets.clear()
 
     def _hash_otp(self, email: str, otp: str, salt: str) -> str:
         msg = f"{email}:{otp}:{salt}".encode("utf-8")
@@ -96,22 +150,34 @@ class AuthService:
             server.send_message(msg)
         return True
 
-    def request_otp(self, email: str) -> Dict[str, Any]:
+    def request_otp(self, email: str, client_ip: str = "local") -> Dict[str, Any]:
         normalized = email.strip().lower()
-        if not self.is_whitelisted(normalized):
-            logger.warning("Rejected login attempt from non-whitelisted email: %s", normalized)
+        self._check_rate_limit(f"req_ip:{client_ip}", MAX_REQUEST_OTP_PER_WINDOW)
+        self._check_rate_limit(f"req_email:{normalized}", MAX_REQUEST_OTP_PER_WINDOW)
+
+        role = self.get_role_for_email(normalized)
+        if not role:
+            logger.warning("Rejected login attempt from non-whitelisted email")
             raise PermissionError("Email address is not on the authorized operator whitelist.")
 
         smtp_host = os.getenv("SMTP_HOST", "").strip()
         demo_otp = os.getenv("DEMO_STATIC_OTP", "000000").strip()
-        if not smtp_host and not self._is_live_sms_armed() and len(demo_otp) == 6 and demo_otp.isdigit():
+        if (
+            not smtp_host
+            and not is_production_env()
+            and not self._is_live_sms_armed()
+            and len(demo_otp) == 6
+            and demo_otp.isdigit()
+        ):
             otp = demo_otp
         else:
             otp = f"{secrets.randbelow(1_000_000):06d}"
+
         salt = secrets.token_hex(8)
         self._otp_challenges[normalized] = {
             "hash": self._hash_otp(normalized, otp, salt),
             "salt": salt,
+            "role": role,
             "expires_at": time.time() + OTP_TTL_SECONDS,
             "attempts": 0,
         }
@@ -120,20 +186,26 @@ class AuthService:
         try:
             smtp_sent = self._send_otp_email(normalized, otp)
         except Exception as exc:
-            logger.error("SMTP delivery failed for %s: %s", normalized, exc)
-            raise RuntimeError(f"Failed to send verification email via SMTP: {exc}") from exc
+            logger.error("SMTP delivery failed: %s", type(exc).__name__)
+            raise RuntimeError("Failed to send verification email via SMTP.") from exc
 
         if smtp_sent:
-            logger.info("Sent operator login OTP via SMTP to %s", normalized)
+            logger.info("Sent operator login OTP via SMTP")
             return {
                 "sent": True,
                 "email": normalized,
+                "role": role,
                 "delivery": "smtp_email",
                 "expires_in_seconds": OTP_TTL_SECONDS,
                 "message": f"6-digit verification code emailed to {normalized}.",
             }
 
-        # Local dev fallback when SMTP_HOST is unconfigured: log ONLY to server console
+        if is_production_env() and os.getenv("ALLOW_DEV_CONSOLE_OTP", "false").lower() != "true":
+            self._otp_challenges.pop(normalized, None)
+            raise RuntimeError(
+                "SMTP_HOST is not configured in production; cannot deliver operator OTP safely."
+            )
+
         logger.warning(
             "[DEV CONSOLE OTP] SMTP_HOST not configured. Operator code for %s: %s (valid 5 min)",
             normalized,
@@ -142,14 +214,19 @@ class AuthService:
         return {
             "sent": True,
             "email": normalized,
+            "role": role,
             "delivery": "server_console",
             "expires_in_seconds": OTP_TTL_SECONDS,
-            "message": "SMTP not configured. Check the server terminal/logs for your 6-digit verification code.",
+            "message": "SMTP not configured. Check the local server logs for your 6-digit verification code.",
         }
 
-    def verify_otp(self, email: str, otp: str) -> Dict[str, Any]:
+    def verify_otp(self, email: str, otp: str, client_ip: str = "local") -> Dict[str, Any]:
         normalized = email.strip().lower()
-        if not self.is_whitelisted(normalized):
+        self._check_rate_limit(f"ver_ip:{client_ip}", MAX_VERIFY_ATTEMPTS_PER_WINDOW)
+        self._check_rate_limit(f"ver_email:{normalized}", MAX_VERIFY_ATTEMPTS_PER_WINDOW)
+
+        role = self.get_role_for_email(normalized)
+        if not role:
             raise PermissionError("Email address is not on the authorized operator whitelist.")
 
         challenge = self._otp_challenges.get(normalized)
@@ -170,15 +247,17 @@ class AuthService:
         if not hmac.compare_digest(expected_hash, actual_hash):
             raise ValueError("Invalid verification code.")
 
-        # Consume challenge on success
         self._otp_challenges.pop(normalized, None)
-        token = self.create_session_token(normalized, role="admin")
-        logger.info("Operator authenticated: %s", normalized)
+        assigned_role = challenge.get("role") or role
+        token = self.create_session_token(normalized, role=assigned_role)
+        csrf_token = secrets.token_urlsafe(24)
+        logger.info("Operator authenticated with role=%s", assigned_role)
         return {
             "authenticated": True,
             "email": normalized,
-            "role": "admin",
+            "role": assigned_role,
             "token": token,
+            "csrf_token": csrf_token,
             "expires_in_seconds": SESSION_TTL_SECONDS,
         }
 
@@ -208,11 +287,15 @@ class AuthService:
             if time.time() > float(payload.get("exp", 0)):
                 return None
             email = str(payload.get("email", "")).lower()
-            if not self.is_whitelisted(email):
+            allowed_role = self.get_role_for_email(email)
+            if not allowed_role:
+                return None
+            token_role = str(payload.get("role", allowed_role)).lower()
+            if token_role not in ("admin", "superadmin"):
                 return None
             return {
                 "email": email,
-                "role": payload.get("role", "admin"),
+                "role": token_role,
                 "exp": payload.get("exp"),
             }
         except Exception:

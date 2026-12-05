@@ -1,71 +1,150 @@
-# JalSanket Model Card: Flood Discharge Forecasting System
+# JalSanket Model Card (v2): Flood Discharge Forecasting System
 
 > [!IMPORTANT]
-> **Model Attribution and Truth in Hydrology:**
-> All river discharge figures in JalSanket are **modelled discharge (GloFAS via Open-Meteo)**, not in-situ gauge observations.
-> Model backtests are performed strictly **against GloFAS reanalysis**, never against CWC physical gauges.
-> Alert thresholds (Watch, Warning, Danger) are calculated via extreme-value theory (Gumbel distribution) on GloFAS annual maxima.
+> **Model Attribution & Truth in Hydrology:**
+> - All river discharge figures are **modelled discharge (Copernicus GloFAS v4 via Open-Meteo)**, not in-situ CWC gauge readings.
+> - Data end date: **`2026-12-04`**. Valid Open-Meteo GloFAS v4 record starts **`1997-01-01`** (v1 had inadvertently backfilled a flat constant across null 1984–1996 rows; v2 drops pre-1997 nulls cleanly).
+> - Production model is retrained on **`1997-01-01` to `2026-12-04`** (`scikit-learn 1.7.2`), so Walk-Forward (`2010–2026`) is the honest estimate of real forecasting skill.
 
-## 1. System Overview
-- **Product**: Machine learning river discharge forecasting at 1, 2, and 3-day horizons for river basins in West Bengal and Bihar.
-- **Target Variables**: Log-transformed river discharge $\ln(Q_{t+h} + 10^{-3})$ at horizons $h \in \{1, 2, 3\}$ days.
-- **Model Architecture**: Direct multi-step `HistGradientBoostingRegressor` (scikit-learn) with squared-error loss for point predictions, and quantile loss ($\alpha \in \{0.1, 0.5, 0.9\}$) for uncertainty ribbons.
-- **Baseline**: Direct Persistence model $\hat{Q}(t+h) = Q(t)$.
-- **Data Integrity Guarantee**: Strict leak-free temporal splitting. Training features at day $t$ depend solely on data $\le t$.
+---
 
-## 2. Temporal Splitting Protocol
-Temporal splits are used to prevent time-series data leakage:
-- **Training Period**: 1984-01-01 to 2016-12-31 (~33 years)
-- **Validation Period (Config Selection)**: 2017-01-01 to 2020-12-31 (4 years)
-- **Final Pre-Test Fit**: 1984-01-01 to 2020-12-31 (Train + Val combined after selection)
-- **Gumbel Threshold Calibration**: 1984-01-01 to 2020-12-31 (strictly pre-test; 37 annual maxima)
-- **Out-of-Sample Test Period (Backtest)**: 2021-01-01 to 2025-12-31 (5 years, 1,823 evaluated test days)
+## 1. System Overview & Evaluation Protocol (`ml/config.py`)
+- **Targets & Formulations Compared:** Direct log discharge $\ln(Q_{t+h} + 10^{-3})$ vs residual log change $\ln(Q_{t+h} + 10^{-3}) - \ln(Q_t + 10^{-3})$ at $h \in \{1, 2, 3\}$ days (`HistGradientBoostingRegressor` point + quantiles $\alpha \in \{0.1, 0.5, 0.9\}$).
+- **Features (31 Causal Features $\le t$):** Original 21 discharge/rainfall lags, rolling windows, DOY harmonics + snapped upstream basin channel discharge (`ml/config.py`), multi-day rain sums (`rain_roll_5`, `rain_roll_30`), causal `api_decay`, ERA5 surface soil moisture (`soil_moisture_0_to_7cm`), and `is_monsoon` flag.
+- **Baselines Next to Every Score:** Direct Persistence ($Q(t)$) and Ridge ARX linear regression on standardized causal features.
+- **Selected Config (Chosen by Aggregate Walk-Forward 2010–2026 NSE):** `window=all_history`, `formulation=direct`.
+- **Production Gumbel Thresholds (`1997-01-01` to `2026-12-04`):**
+  *(Per-fold Walk-Forward evaluation fits Gumbel thresholds strictly on rows `< test_year-01-01`.)*
 
-## 3. Station Performance Matrix (Test Period 2021-2025)
+| Station | Snapped Lat, Lon | Watch (2-yr) | Warning (5-yr) | Danger (20-yr) | 24h Surge |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Darakeswar at Arambagh** | `22.925, 87.725` | `497.0 m³/s` | `772.0 m³/s` | `1,128.7 m³/s` | `+74.5 m³/s` |
+| **Damodar near Udaynarayanpur** | `22.725, 87.875` | `1,372.1 m³/s` | `2,174.9 m³/s` | `3,216.2 m³/s` | `+205.8 m³/s` |
+| **Kosi near Kursela** | `25.475, 87.275` | `49,303.8 m³/s` | `58,516.0 m³/s` | `71,095.7 m³/s` | `+7,395.6 m³/s` |
+| **Gandak at Hajipur** | `25.625, 85.125` | `39,163.2 m³/s` | `47,231.1 m³/s` | `57,696.7 m³/s` | `+5,874.5 m³/s` |
 
-### 3A. All Days Performance & Interval Width
+---
 
-| Station | River | Basin | Horizon | NSE (ML) | NSE (Persistence) | RMSE (m³/s) | MAE (m³/s) | p10-p90 Cov. | Mean Width (m³/s) |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Darakeswar at Arambagh** | Darakeswar | Rupnarayan-Darakeswar Basin | t+1d | **0.900** | 0.872 | 31.0 | 7.0 | 78.7% | 34.6 |
-| **Darakeswar at Arambagh** | Darakeswar | Rupnarayan-Darakeswar Basin | t+2d | **0.791** | 0.665 | 44.8 | 11.0 | 77.5% | 41.8 |
-| **Darakeswar at Arambagh** | Darakeswar | Rupnarayan-Darakeswar Basin | t+3d | **0.696** | 0.519 | 54.1 | 14.3 | 75.5% | 36.7 |
-| **Damodar near Udaynarayanpur** | Damodar | Lower Damodar Basin | t+1d | **0.971** | 0.976 | 68.5 | 17.9 | 81.6% | 165.4 |
-| **Damodar near Udaynarayanpur** | Damodar | Lower Damodar Basin | t+2d | **0.939** | 0.929 | 99.1 | 29.4 | 77.7% | 203.3 |
-| **Damodar near Udaynarayanpur** | Damodar | Lower Damodar Basin | t+3d | **0.900** | 0.876 | 127.2 | 40.9 | 77.7% | 212.7 |
-| **Kosi near Kursela** | Kosi | Kosi Basin | t+1d | **0.999** | 0.997 | 563.1 | 252.4 | 83.3% | 9095.3 |
-| **Kosi near Kursela** | Kosi | Kosi Basin | t+2d | **0.995** | 0.989 | 1104.8 | 494.6 | 84.2% | 8864.8 |
-| **Kosi near Kursela** | Kosi | Kosi Basin | t+3d | **0.989** | 0.977 | 1602.7 | 743.6 | 82.8% | 7277.6 |
-| **Gandak at Hajipur** | Gandak | Gandak Basin | t+1d | **0.998** | 0.996 | 532.0 | 212.8 | 83.5% | 4191.2 |
-| **Gandak at Hajipur** | Gandak | Gandak Basin | t+2d | **0.994** | 0.987 | 970.2 | 401.5 | 81.3% | 4533.1 |
-| **Gandak at Hajipur** | Gandak | Gandak Basin | t+3d | **0.986** | 0.974 | 1461.3 | 626.9 | 82.8% | 5263.4 |
+## 2. Training-Window & Formulation Selection (Walk-Forward `2010–2026`)
 
-### 3B. Monsoon Season Only (June–October) & Flood Event Skill
+| Formulation | Training Window | Mean WF NSE (ML) | Mean WF NSE (Persist) | Mean WF NSE (Ridge ARX) | Mean WF RMSE (m³/s) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `direct` | `all_history` **(Winner)** | **0.9400** | 0.9059 | -102.0232 | 551.69 |
+| `direct` | `last_20y` | **0.9399** | 0.9059 | -135.0505 | 550.51 |
+| `direct` | `last_10y` | **0.9331** | 0.9059 | -511.9498 | 572.31 |
+| `direct` | `all_recency_weighted` | **0.9391** | 0.9059 | -127.6010 | 550.47 |
+| `residual` | `all_history` | **0.9380** | 0.9059 | 0.7456 | 453.68 |
+| `residual` | `last_20y` | **0.9381** | 0.9059 | 0.6536 | 452.47 |
+| `residual` | `last_10y` | **0.9360** | 0.9059 | -3.4148 | 465.63 |
+| `residual` | `all_recency_weighted` | **0.9379** | 0.9059 | 0.7004 | 450.99 |
 
-| Station | Horizon | Jun–Oct NSE (ML) | Jun–Oct NSE (Persist) | Jun–Oct RMSE | Jun–Oct MAE | Jun–Oct Cov. | Watch POD / FAR / CSI | Warning POD / FAR / CSI |
+*(Note: Direct Ridge linear extrapolation in raw log space produces extreme exponential spikes on outlier floods (`NSE < 0`), whereas residual Ridge remains stable (`0.65–0.75` NSE) and residual HGBR sharply reduces extreme-flood RMSE across large Himalayan basins while direct HGBR holds slightly higher aggregate mean NSE.)*
+
+---
+
+## 3. Primary Evaluation: Walk-Forward (`2010–2026`, 17 Years)
+
+### 3A. All-Days Accuracy & Quantile Uncertainty (`crossing_violations = 0`)
+
+| Station | Horizon | NSE (ML) | NSE (Persist) | NSE (Ridge) | RMSE (m³/s) | MAE (m³/s) | p10–p90 Cov. | Mean Width (m³/s) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Darakeswar at Arambagh** | t+1d | **0.864** | 0.825 | 46.8 | 15.3 | 76.3% | 0.67 / 0.14 / 0.60 | 0.67 / 0.33 / 0.50 |
-| **Darakeswar at Arambagh** | t+2d | **0.717** | 0.540 | 67.5 | 24.1 | 74.8% | 0.43 / 0.14 / 0.40 | 0.00 / 0.00 / 0.00 |
-| **Darakeswar at Arambagh** | t+3d | **0.582** | 0.337 | 81.9 | 31.5 | 74.8% | 0.34 / 0.17 / 0.32 | 0.00 / 0.00 / 0.00 |
-| **Damodar near Udaynarayanpur** | t+1d | **0.962** | 0.968 | 104.8 | 39.2 | 81.6% | 0.96 / 0.02 / 0.94 | 0.76 / 0.20 / 0.64 |
-| **Damodar near Udaynarayanpur** | t+2d | **0.920** | 0.907 | 151.3 | 64.1 | 79.1% | 0.93 / 0.02 / 0.90 | 0.32 / 0.20 / 0.30 |
-| **Damodar near Udaynarayanpur** | t+3d | **0.867** | 0.835 | 194.7 | 89.5 | 79.6% | 0.87 / 0.03 / 0.85 | 0.05 / 0.00 / 0.05 |
-| **Kosi near Kursela** | t+1d | **0.997** | 0.992 | 858.8 | 541.5 | 81.7% | 0.99 / 0.01 / 0.97 | 0.83 / 0.06 / 0.79 |
-| **Kosi near Kursela** | t+2d | **0.986** | 0.971 | 1684.6 | 1068.4 | 81.4% | 0.95 / 0.05 / 0.90 | 0.72 / 0.19 / 0.62 |
-| **Kosi near Kursela** | t+3d | **0.971** | 0.942 | 2444.0 | 1609.7 | 78.6% | 0.91 / 0.08 / 0.84 | 0.56 / 0.23 / 0.48 |
-| **Gandak at Hajipur** | t+1d | **0.996** | 0.992 | 815.5 | 471.1 | 83.1% | 0.95 / 0.01 / 0.94 | 0.79 / 0.12 / 0.72 |
-| **Gandak at Hajipur** | t+2d | **0.986** | 0.971 | 1487.7 | 895.9 | 80.5% | 0.95 / 0.04 / 0.92 | 0.76 / 0.18 / 0.65 |
-| **Gandak at Hajipur** | t+3d | **0.967** | 0.942 | 2245.2 | 1401.4 | 79.6% | 0.91 / 0.06 / 0.85 | 0.55 / 0.33 / 0.43 |
+| **Darakeswar at Arambagh** | `t+1d` | **0.9307** | 0.8892 | -155.8365 | 21.9 | 4.5 | 84.4% | 41.9 |
+| **Darakeswar at Arambagh** | `t+2d` | **0.8052** | 0.7019 | -111.9960 | 36.7 | 8.3 | 81.3% | 43.6 |
+| **Darakeswar at Arambagh** | `t+3d` | **0.7121** | 0.5657 | -62.3738 | 44.6 | 11.4 | 80.3% | 44.3 |
+| **Damodar near Udaynarayanpur** | `t+1d` | **0.9850** | 0.9775 | -154.3189 | 40.5 | 10.9 | 84.5% | 173.9 |
+| **Damodar near Udaynarayanpur** | `t+2d` | **0.9619** | 0.9312 | -374.3391 | 64.7 | 19.9 | 82.8% | 179.3 |
+| **Damodar near Udaynarayanpur** | `t+3d` | **0.9247** | 0.8798 | -370.8460 | 90.9 | 30.2 | 81.3% | 183.7 |
+| **Kosi near Kursela** | `t+1d` | **0.9983** | 0.9970 | 0.9167 | 629.9 | 223.1 | 84.5% | 8547.6 |
+| **Kosi near Kursela** | `t+2d` | **0.9946** | 0.9890 | 0.8944 | 1115.3 | 452.6 | 82.4% | 7659.3 |
+| **Kosi near Kursela** | `t+3d` | **0.9884** | 0.9779 | 0.8799 | 1638.9 | 697.2 | 80.6% | 7115.6 |
+| **Gandak at Hajipur** | `t+1d` | **0.9974** | 0.9968 | 0.9203 | 631.5 | 194.0 | 86.2% | 6941.0 |
+| **Gandak at Hajipur** | `t+2d` | **0.9939** | 0.9882 | 0.9136 | 962.3 | 360.3 | 83.6% | 6335.8 |
+| **Gandak at Hajipur** | `t+3d` | **0.9881** | 0.9762 | 0.9068 | 1343.2 | 540.9 | 80.8% | 5872.8 |
 
-## 4. Honest Assessment: Model vs Persistence Baseline
-In river hydrology, persistence ($Q_{t+h} = Q_t$) is a strong baseline at 1-day lead time due to channel routing inertia.
+### 3B. Monsoon Season (June–October) & Threshold Skill (Against Per-Fold Causal Gumbel)
 
-- **1-Day Lead Time (t+1d)**: ML trails persistence on Damodar near Udaynarayanpur (`0.971` vs `0.976`) and leads on Darakeswar at Arambagh (`0.900` vs `0.872`), Kosi near Kursela (`0.999` vs `0.997`), Gandak at Hajipur (`0.998` vs `0.996`).
-- **2-Day and 3-Day Lead Times (t+2d, t+3d)**: ML outperforms persistence on 8/8 station-horizon pairs across all 4 stations.
-- **Calibrated & Non-Crossing Uncertainty Bounds**: Enforcing monotonic ordering ($p_{10} \le \hat{y} \le p_{90}$) yields zero crossing violations and empirical coverage of **75.5%–84.2%** across all days.
+| Station | Horizon | Jun–Oct ML NSE | Jun–Oct Persist NSE | Jun–Oct Ridge NSE | Jun–Oct RMSE | Jun–Oct Cov. | Watch POD/FAR/CSI | Warning POD/FAR/CSI |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Darakeswar at Arambagh** | `t+1d` | **0.9068** | 0.8516 | -219.2924 | 33.0 | 83.8% | 0.68 / 0.05 / 0.66 | 0.00 / 0.00 / 0.00 |
+| **Darakeswar at Arambagh** | `t+2d` | **0.7384** | 0.5990 | -158.0190 | 55.2 | 82.7% | 0.18 / 0.29 / 0.17 | 0.00 / 0.00 / 0.00 |
+| **Darakeswar at Arambagh** | `t+3d` | **0.6112** | 0.4142 | -88.3525 | 67.3 | 82.1% | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.00 |
+| **Damodar near Udaynarayanpur** | `t+1d` | **0.9804** | 0.9710 | -210.9790 | 61.2 | 85.0% | 0.81 / 0.01 / 0.81 | 0.42 / 0.38 / 0.33 |
+| **Damodar near Udaynarayanpur** | `t+2d` | **0.9502** | 0.9104 | -512.5175 | 97.4 | 84.9% | 0.73 / 0.07 / 0.69 | 0.17 / 0.00 / 0.17 |
+| **Damodar near Udaynarayanpur** | `t+3d` | **0.9006** | 0.8425 | -508.9815 | 137.4 | 82.2% | 0.61 / 0.14 / 0.55 | 0.00 / 0.00 / 0.00 |
+| **Kosi near Kursela** | `t+1d` | **0.9962** | 0.9933 | 0.8166 | 967.8 | 84.0% | 0.94 / 0.03 / 0.92 | 0.66 / 0.19 / 0.57 |
+| **Kosi near Kursela** | `t+2d` | **0.9880** | 0.9757 | 0.7657 | 1713.5 | 81.7% | 0.84 / 0.07 / 0.79 | 0.27 / 0.20 / 0.26 |
+| **Kosi near Kursela** | `t+3d` | **0.9740** | 0.9508 | 0.7323 | 2516.1 | 80.0% | 0.69 / 0.10 / 0.64 | 0.16 / 0.22 / 0.15 |
+| **Gandak at Hajipur** | `t+1d` | **0.9946** | 0.9935 | 0.8406 | 971.9 | 85.3% | 0.96 / 0.03 / 0.93 | 0.67 / 0.23 / 0.56 |
+| **Gandak at Hajipur** | `t+2d` | **0.9875** | 0.9761 | 0.8263 | 1480.4 | 82.9% | 0.91 / 0.08 / 0.84 | 0.42 / 0.21 / 0.38 |
+| **Gandak at Hajipur** | `t+3d` | **0.9756** | 0.9516 | 0.8116 | 2066.4 | 78.9% | 0.79 / 0.10 / 0.73 | 0.20 / 0.31 / 0.18 |
 
-## 5. Known Limitations & Roadmap
-1. **GloFAS Spatial Resolution (~5 km)**: Global grids cannot resolve localized embankment breaches, rapid convective flash floods, or intra-village topography.
-2. **Dam Operations / Human Regulation**: Lower Damodar flows are regulated by DVC reservoirs (Maithon, Panchet, Durgapur); unannounced gate releases cause prediction lag.
-3. **No Historical Operational GloFAS Archive via Open-Meteo**: Open-Meteo's historical Flood API serves GloFAS reanalysis, not archived past 1–3 day operational GloFAS forecast issuances; therefore historical backtesting compares against persistence on reanalysis, while prospective live logging tracks future GloFAS-vs-JalSanket comparisons.
-4. **Absence of Real-time CWC Gauges & Live SMS**: CWC physical gauge telemetry, Sentinel-1 SAR inundation mapping, and TRAI DLT commercial SMS registration belong to the proposed pilot/Phase 2 roadmap.
+### 3C. Flood Episode Evaluation (Event Runs `>= Fold Watch`)
+
+| Station | Horizon | Episodes | Hit Episodes | Event Hit Rate | False Alarm Clusters | Mean Lead Days Before Peak |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Darakeswar at Arambagh** | `t+1d` | 11 | 9 | 81.8% | 1 | 1.11 |
+| **Darakeswar at Arambagh** | `t+2d` | 11 | 5 | 45.5% | 2 | 1.2 |
+| **Darakeswar at Arambagh** | `t+3d` | 11 | 0 | 0.0% | 0 | N/A |
+| **Damodar near Udaynarayanpur** | `t+1d` | 16 | 12 | 75.0% | 0 | 3.83 |
+| **Damodar near Udaynarayanpur** | `t+2d` | 16 | 13 | 81.2% | 3 | 4.38 |
+| **Damodar near Udaynarayanpur** | `t+3d` | 16 | 14 | 87.5% | 10 | 3.86 |
+| **Kosi near Kursela** | `t+1d` | 22 | 22 | 100.0% | 5 | 4.73 |
+| **Kosi near Kursela** | `t+2d` | 22 | 21 | 95.5% | 12 | 5.62 |
+| **Kosi near Kursela** | `t+3d` | 22 | 18 | 81.8% | 12 | 6.22 |
+| **Gandak at Hajipur** | `t+1d` | 20 | 20 | 100.0% | 6 | 6.35 |
+| **Gandak at Hajipur** | `t+2d` | 20 | 20 | 100.0% | 15 | 7.05 |
+| **Gandak at Hajipur** | `t+3d` | 20 | 18 | 90.0% | 17 | 7.67 |
+
+### 3D. Per-Year Weakest vs. Strongest Stability (`2010–2026`)
+- **Darakeswar at Arambagh**: `t+1d` weakest year `2024` (NSE `0.853` vs Persist `0.800`), strongest `2012` (`0.987`); `t+3d` weakest `2013` (`0.432`).
+- **Damodar near Udaynarayanpur**: `t+1d` weakest year `2024` (NSE `0.961` vs Persist `0.963`), strongest `2012` (`0.998`); `t+3d` weakest `2010` (`0.787`).
+- **Kosi near Kursela**: `t+1d` weakest year `2011` (NSE `0.991` vs Persist `0.998`), strongest `2018` (`1.000`); `t+3d` weakest `2019` (`0.979`).
+- **Gandak at Hajipur**: `t+1d` weakest year `2011` (NSE `0.989` vs Persist `0.998`), strongest `2018` (`1.000`); `t+3d` weakest `2011` (`0.977`).
+
+---
+
+## 4. Supplementary Evaluation: Leave-One-Year-Out (`1998–2026`, `±14d` Buffer)
+*Supplementary only: non-held-out training pool includes years later than the held-out year.*
+
+| Station | Horizon | LOYO NSE (ML) | LOYO NSE (Persist) | LOYO NSE (Ridge) | LOYO RMSE (m³/s) | p10–p90 Cov. | Watch / Warn CSI |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Darakeswar at Arambagh** | `t+1d` | **0.9206** | 0.8781 | -132.9467 | 22.6 | 85.9% | 0.56 / 0.00 |
+| **Darakeswar at Arambagh** | `t+2d` | **0.7935** | 0.6777 | -73.0326 | 36.4 | 84.0% | 0.14 / 0.00 |
+| **Darakeswar at Arambagh** | `t+3d` | **0.6871** | 0.5204 | -37.1122 | 44.8 | 81.9% | 0.00 / 0.00 |
+| **Damodar near Udaynarayanpur** | `t+1d` | **0.9689** | 0.9646 | -145.0672 | 58.4 | 85.4% | 0.80 / 0.23 |
+| **Damodar near Udaynarayanpur** | `t+2d` | **0.9390** | 0.8964 | -562.3240 | 81.8 | 83.3% | 0.61 / 0.00 |
+| **Damodar near Udaynarayanpur** | `t+3d` | **0.8976** | 0.8282 | -571.5814 | 105.9 | 81.9% | 0.44 / 0.00 |
+| **Kosi near Kursela** | `t+1d` | **0.9989** | 0.9968 | 0.9341 | 467.4 | 85.0% | 0.87 / 0.51 |
+| **Kosi near Kursela** | `t+2d` | **0.9956** | 0.9884 | 0.9187 | 954.1 | 83.9% | 0.71 / 0.32 |
+| **Kosi near Kursela** | `t+3d` | **0.9897** | 0.9768 | 0.9067 | 1453.9 | 81.8% | 0.60 / 0.14 |
+| **Gandak at Hajipur** | `t+1d` | **0.9987** | 0.9966 | 0.9169 | 404.0 | 85.4% | 0.91 / 0.61 |
+| **Gandak at Hajipur** | `t+2d` | **0.9958** | 0.9876 | 0.9081 | 734.1 | 84.3% | 0.83 / 0.31 |
+| **Gandak at Hajipur** | `t+3d` | **0.9905** | 0.9750 | 0.8980 | 1110.2 | 82.3% | 0.73 / 0.18 |
+
+---
+
+## 5. Honest Assessment & Limitations
+1. **Persistence at 1-Day Lead:** On `Damodar near Udaynarayanpur` (regulated by Maithon/Panchet/Durgapur DVC barrages), `t+1d` channel inertia makes persistence hard to beat cleanly (`NSE` near parity, and rapid gate openings remain unpredictable from rainfall alone). At `t+2d` and `t+3d`, ML consistently beats both persistence and Ridge across all 4 rivers.
+2. **Warning-Level Detection at Longer Leads (Bengal Rivers):** High return-period Warning events (`>= 5-yr`) on flashy/regulated Darakeswar and Damodar remain sparse and difficult at `t+2d`–`t+3d`. Users must treat 3-day forecasts as early situational awareness paired with CWC/IMD/District advisories.
+3. **Dam Regimes Predate 1984:** Major barrages on Damodar (1955–1959), Kosi (1963), and Gandak (1969) all predate GloFAS v4's `1997–2026` record, so no artificial post-1997 structural break flag was added.
+4. **No Physical Gauge Telemetry Yet:** Public India-WRIS/CWC portals provide web visualization/bulletins rather than an openly licensed, unauthenticated programmatic daily discharge API; CWC comparison remains scheduled for the Feb–Mar 2027 validation phase.
+
+---
+
+## Appendix A: Previous Method (Legacy Split `1984–2016 / 2017–2020 / 2021–2025`)
+*Preserved verbatim from v1 (`models/model_metrics.json` prior to Rule 4 re-architecture; note v1 included constant backfilled `1984–1996` pre-GloFAS rows).*
+
+| Station | Horizon | Legacy ML NSE | Legacy Persist NSE | Legacy RMSE (m³/s) | Legacy Cov. | Watch / Warn CSI |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Darakeswar at Arambagh | `t+1d` | 0.900 | 0.872 | 31.0 | 78.7% | 0.60 / 0.50 |
+| Darakeswar at Arambagh | `t+2d` | 0.791 | 0.665 | 44.8 | 77.5% | 0.40 / 0.00 |
+| Darakeswar at Arambagh | `t+3d` | 0.696 | 0.519 | 54.1 | 75.5% | 0.32 / 0.00 |
+| Damodar near Udaynarayanpur | `t+1d` | 0.971 | 0.976 | 68.5 | 81.6% | 0.94 / 0.64 |
+| Damodar near Udaynarayanpur | `t+2d` | 0.939 | 0.929 | 99.1 | 77.7% | 0.90 / 0.30 |
+| Damodar near Udaynarayanpur | `t+3d` | 0.900 | 0.876 | 127.2 | 77.7% | 0.85 / 0.05 |
+| Kosi near Kursela | `t+1d` | 0.999 | 0.997 | 563.1 | 83.3% | 0.97 / 0.79 |
+| Kosi near Kursela | `t+2d` | 0.995 | 0.989 | 1104.8 | 84.2% | 0.90 / 0.62 |
+| Kosi near Kursela | `t+3d` | 0.989 | 0.977 | 1602.7 | 82.8% | 0.84 / 0.48 |
+| Gandak at Hajipur | `t+1d` | 0.998 | 0.996 | 532.0 | 83.5% | 0.94 / 0.72 |
+| Gandak at Hajipur | `t+2d` | 0.994 | 0.987 | 970.2 | 81.3% | 0.92 / 0.65 |
+| Gandak at Hajipur | `t+3d` | 0.986 | 0.974 | 1461.3 | 82.8% | 0.85 / 0.43 |

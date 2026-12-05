@@ -2,7 +2,7 @@
 Open-Meteo Client with 30-minute in-memory caching, local archive seeding,
 optional OPEN_METEO_API_KEY support, and resilient error handling.
 Strict honesty rule:
-- Distinguishes live_api, cache, stale_cache, and seeded_archive (2025 CSV fallback).
+- Distinguishes live_api, cache, stale_cache, and seeded_archive (historical CSV fallback).
 - Never invents fallback values or masks archive dates as current live observations.
 """
 

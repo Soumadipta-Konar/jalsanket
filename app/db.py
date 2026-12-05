@@ -1,0 +1,353 @@
+"""
+SQLite Persistence Layer for JalSanket.
+Manages versioned schema migrations, persistent storage for subscribers, alert audit logs,
+forecast snapshots, template versions, threshold overrides, and auth rate limits.
+Never pre-populates fake subscribers. Includes CLI export and backup commands.
+"""
+
+import argparse
+import json
+import logging
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Generator, List, Optional
+
+logger = logging.getLogger("jalsanket.db")
+
+DEFAULT_DB_PATH = os.getenv("JALSANKET_DB_PATH", "data/jalsanket.db")
+
+MIGRATIONS: List[tuple[int, List[str]]] = [
+    (
+        1,
+        [
+            """
+            CREATE TABLE IF NOT EXISTS subscribers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                phone TEXT NOT NULL UNIQUE,
+                station_id TEXT NOT NULL,
+                village TEXT NOT NULL,
+                language TEXT NOT NULL DEFAULT 'hi',
+                role_title TEXT NOT NULL DEFAULT 'Field Officer / Test Contact',
+                opted_out INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS alerts_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message_id TEXT NOT NULL UNIQUE,
+                provider TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                village TEXT NOT NULL,
+                station_id TEXT NOT NULL,
+                level TEXT NOT NULL,
+                language TEXT NOT NULL,
+                message TEXT NOT NULL,
+                char_count INTEGER NOT NULL,
+                segments INTEGER NOT NULL,
+                encoding TEXT NOT NULL,
+                status TEXT NOT NULL,
+                dry_run INTEGER NOT NULL DEFAULT 0,
+                dispatched_by TEXT,
+                delivery_status TEXT,
+                external_sid TEXT,
+                metadata_json TEXT NOT NULL DEFAULT '{}'
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS forecast_snapshots (
+                snapshot_id TEXT PRIMARY KEY,
+                station_id TEXT NOT NULL,
+                station_name TEXT,
+                issue_date TEXT NOT NULL,
+                recorded_at_utc TEXT NOT NULL,
+                feed_source TEXT,
+                alert_level TEXT,
+                jalsanket_3d_json TEXT NOT NULL,
+                glofas_3d_json TEXT NOT NULL,
+                observed_cwc_gauge_m3s REAL
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_snapshots_station_date
+            ON forecast_snapshots(station_id, issue_date DESC)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_alerts_station_ts
+            ON alerts_log(station_id, timestamp DESC)
+            """,
+        ],
+    ),
+    (
+        2,
+        [
+            """
+            CREATE TABLE IF NOT EXISTS template_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                level TEXT NOT NULL,
+                language TEXT NOT NULL,
+                status_banner TEXT NOT NULL,
+                body_template TEXT NOT NULL,
+                voice_template TEXT NOT NULL,
+                review_status TEXT NOT NULL DEFAULT 'draft',
+                edited_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS threshold_overrides (
+                station_id TEXT PRIMARY KEY,
+                watch REAL NOT NULL,
+                warning REAL NOT NULL,
+                danger REAL NOT NULL,
+                rising_fast_24h REAL NOT NULL,
+                note TEXT,
+                updated_by TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS rate_limits (
+                bucket_key TEXT PRIMARY KEY,
+                hits_json TEXT NOT NULL
+            )
+            """,
+        ],
+    ),
+]
+
+
+class Database:
+    """Thread-safe SQLite database wrapper with schema migrations and export."""
+
+    def __init__(self, db_path: str | Path = DEFAULT_DB_PATH) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    @contextmanager
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                )
+                """
+            )
+            applied = {
+                row["version"]
+                for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
+            }
+            for version, statements in MIGRATIONS:
+                if version in applied:
+                    continue
+                for stmt in statements:
+                    conn.execute(stmt)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (version, datetime.now(timezone.utc).isoformat()),
+                )
+
+    def migrate_legacy_json(
+        self,
+        subscribers_json: Optional[Path] = None,
+        alerts_json: Optional[Path] = None,
+        snapshots_json: Optional[Path] = None,
+    ) -> Dict[str, int]:
+        """One-time non-destructive import from legacy runtime JSON files if DB tables are empty."""
+        imported = {"subscribers": 0, "alerts_log": 0, "forecast_snapshots": 0}
+        with self.connect() as conn:
+            if subscribers_json and subscribers_json.exists():
+                cnt = conn.execute("SELECT COUNT(*) FROM subscribers").fetchone()[0]
+                if cnt == 0:
+                    try:
+                        rows = json.loads(subscribers_json.read_text(encoding="utf-8"))
+                        if isinstance(rows, list):
+                            for r in rows:
+                                conn.execute(
+                                    """
+                                    INSERT OR IGNORE INTO subscribers
+                                    (id, name, phone, station_id, village, language, role_title, opted_out, created_at)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        r.get("id"),
+                                        r.get("name", "Operator Contact"),
+                                        r.get("phone"),
+                                        r.get("station_id"),
+                                        r.get("village"),
+                                        r.get("language", "hi"),
+                                        r.get("role_title", "Field Officer / Test Contact"),
+                                        1 if r.get("opted_out") else 0,
+                                        r.get("created_at", datetime.now(timezone.utc).isoformat()),
+                                    ),
+                                )
+                                imported["subscribers"] += 1
+                    except Exception as exc:
+                        logger.warning("Legacy subscribers import skipped: %s", exc)
+
+            if alerts_json and alerts_json.exists():
+                cnt = conn.execute("SELECT COUNT(*) FROM alerts_log").fetchone()[0]
+                if cnt == 0:
+                    try:
+                        rows = json.loads(alerts_json.read_text(encoding="utf-8"))
+                        if isinstance(rows, list):
+                            for r in reversed(rows):
+                                meta = r.get("metadata") or {}
+                                conn.execute(
+                                    """
+                                    INSERT OR IGNORE INTO alerts_log
+                                    (message_id, provider, timestamp, recipient, village, station_id, level,
+                                     language, message, char_count, segments, encoding, status, dry_run,
+                                     dispatched_by, delivery_status, external_sid, metadata_json)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        r.get("message_id"),
+                                        r.get("provider", "MockProvider (Simulated)"),
+                                        r.get("timestamp", datetime.now(timezone.utc).isoformat()),
+                                        r.get("recipient", ""),
+                                        r.get("village", ""),
+                                        r.get("station_id", ""),
+                                        r.get("level", ""),
+                                        r.get("language", "en"),
+                                        r.get("message", ""),
+                                        int(r.get("char_count", 0)),
+                                        int(r.get("segments", 1)),
+                                        r.get("encoding", "UCS-2"),
+                                        r.get("status", "DELIVERED_SIMULATED"),
+                                        1 if r.get("dry_run") else 0,
+                                        meta.get("dispatched_by"),
+                                        r.get("delivery_status", r.get("status")),
+                                        r.get("sid") or r.get("external_sid"),
+                                        json.dumps(meta, ensure_ascii=False),
+                                    ),
+                                )
+                                imported["alerts_log"] += 1
+                    except Exception as exc:
+                        logger.warning("Legacy alerts import skipped: %s", exc)
+
+            if snapshots_json and snapshots_json.exists():
+                cnt = conn.execute("SELECT COUNT(*) FROM forecast_snapshots").fetchone()[0]
+                if cnt == 0:
+                    try:
+                        rows = json.loads(snapshots_json.read_text(encoding="utf-8"))
+                        if isinstance(rows, list):
+                            for r in rows:
+                                conn.execute(
+                                    """
+                                    INSERT OR IGNORE INTO forecast_snapshots
+                                    (snapshot_id, station_id, station_name, issue_date, recorded_at_utc,
+                                     feed_source, alert_level, jalsanket_3d_json, glofas_3d_json, observed_cwc_gauge_m3s)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        r.get("snapshot_id"),
+                                        r.get("station_id"),
+                                        r.get("station_name"),
+                                        r.get("issue_date"),
+                                        r.get("recorded_at_utc", datetime.now(timezone.utc).isoformat()),
+                                        r.get("feed_source"),
+                                        r.get("alert_level"),
+                                        json.dumps(r.get("jalsanket_3d", []), ensure_ascii=False),
+                                        json.dumps(r.get("glofas_3d", []), ensure_ascii=False),
+                                        r.get("observed_cwc_gauge_m3s"),
+                                    ),
+                                )
+                                imported["forecast_snapshots"] += 1
+                    except Exception as exc:
+                        logger.warning("Legacy snapshots import skipped: %s", exc)
+
+        return imported
+
+    def get_schema_version(self) -> int:
+        try:
+            with self.connect() as conn:
+                row = conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()
+                return int(row[0]) if row else 0
+        except Exception:
+            return 0
+
+    def health_check(self) -> bool:
+        try:
+            with self.connect() as conn:
+                conn.execute("SELECT 1").fetchone()
+            return True
+        except Exception:
+            return False
+
+    def export_all(self, out_path: Path) -> Path:
+        """Export all database tables cleanly as JSON for backup/audit."""
+        tables = [
+            "schema_migrations",
+            "subscribers",
+            "alerts_log",
+            "forecast_snapshots",
+            "template_versions",
+            "threshold_overrides",
+        ]
+        payload: Dict[str, Any] = {
+            "exported_at_utc": datetime.now(timezone.utc).isoformat(),
+            "db_path": str(self.db_path),
+            "tables": {},
+        }
+        with self.connect() as conn:
+            for tbl in tables:
+                rows = [dict(r) for r in conn.execute(f"SELECT * FROM {tbl}").fetchall()]
+                payload["tables"][tbl] = rows
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        return out_path
+
+    def backup_sqlite(self, out_path: Path) -> Path:
+        """Create a consistent SQLite file backup copy."""
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(str(self.db_path)) as src, sqlite3.connect(str(out_path)) as dst:
+            src.backup(dst)
+        return out_path
+
+
+def get_default_db() -> Database:
+    return Database(os.getenv("JALSANKET_DB_PATH", DEFAULT_DB_PATH))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="JalSanket SQLite backup and export utility")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_exp = sub.add_parser("export", help="Export all tables to JSON")
+    p_exp.add_argument("--out", default="data/jalsanket_export.json")
+    p_bak = sub.add_parser("backup", help="Create binary SQLite backup copy")
+    p_bak.add_argument("--out", default="data/jalsanket_backup.db")
+    args = parser.parse_args()
+    db = get_default_db()
+    if args.cmd == "export":
+        res = db.export_all(Path(args.out))
+        print(f"Exported SQLite data to {res}")
+    elif args.cmd == "backup":
+        res = db.backup_sqlite(Path(args.out))
+        print(f"Backed up SQLite database to {res}")
+
+
+if __name__ == "__main__":
+    main()

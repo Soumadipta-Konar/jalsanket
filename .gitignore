@@ -12,3 +12,7 @@ htmlcov/
 data/alerts_log.json
 data/subscribers.json
 data/forecast_snapshots.json
+data/jalsanket.db
+data/jalsanket.db-*
+docs/submission/
+.venv/

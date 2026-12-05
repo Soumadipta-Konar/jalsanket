@@ -101,3 +101,27 @@ def test_extract_features_at_date(sample_dataset):
     assert len(feat_row) == 1
     assert list(feat_row.columns) == FEATURE_COLUMNS
     assert not feat_row.isna().any().any()
+
+
+def test_walk_forward_and_loyo_fold_boundaries(sample_dataset):
+    """Verifies Rule 4 Walk-Forward strict causality and LOYO +-14d edge buffer exclusion."""
+    from ml.config import LOYO_BUFFER_DAYS
+    from ml.train import get_loyo_fold, get_walk_forward_fold
+
+    feat_df = build_features_df(sample_dataset, include_targets=True)
+    # 1. Walk-forward 2018: every train date must strictly precede test year 2018-01-01
+    wf_train, wf_test, _ = get_walk_forward_fold(feat_df, test_year=2018)
+    assert not wf_train.empty and not wf_test.empty
+    assert wf_train["date"].max() < pd.Timestamp("2018-01-01")
+    assert wf_test["date"].dt.year.eq(2018).all()
+
+    # 2. LOYO 2018: +-14d buffer around held-out year boundaries excluded from training
+    loyo_train, loyo_test = get_loyo_fold(feat_df, test_year=2018)
+    assert loyo_test["date"].dt.year.eq(2018).all()
+    assert not loyo_train["date"].dt.year.eq(2018).any()
+    min_test = loyo_test["date"].min()
+    max_test = loyo_test["date"].max()
+    before_train = loyo_train[loyo_train["date"] < min_test]
+    after_train = loyo_train[loyo_train["date"] > max_test]
+    assert (min_test - before_train["date"].max()).days >= LOYO_BUFFER_DAYS
+    assert (after_train["date"].min() - max_test).days >= LOYO_BUFFER_DAYS
