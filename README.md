@@ -300,8 +300,6 @@ docker run -d -p 8000:8000 --env-file .env --name jalsanket-app jalsanket:latest
 | `PUT` | `/api/templates` & `/api/stations/{id}/thresholds` | Superadmin | Manage multilingual template review status & station overrides |
 | `GET` | `/api/alerts/log` & `/api/alerts/verification` | Public* | Dispatch audit ledger (phone numbers masked for public viewers) |
 
-See full auto-generated schema docs in [docs/API.md](docs/API.md), plus [docs/RUNBOOK.md](docs/RUNBOOK.md), [docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md), [docs/PRIVACY.md](docs/PRIVACY.md), [docs/PILOT_FIELD_GUIDE.md](docs/PILOT_FIELD_GUIDE.md), and [docs/CHANGES.md](docs/CHANGES.md).
-
 **Automated Verification (`tests/` + GitHub Actions CI):**
 - [tests/test_leakage.py](tests/test_leakage.py): Random-$t$ feature truncation, future-perturbation invariance, and Walk-Forward / LOYO `±14d` boundary checks.
 - [tests/test_thresholds.py](tests/test_thresholds.py): Monotonicity, authentic non-synthetic `1997–2026` calibration, and distinct WB station checks (`corr < 0.90`).

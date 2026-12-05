@@ -15,4 +15,10 @@ data/forecast_snapshots.json
 data/jalsanket.db
 data/jalsanket.db-*
 docs/submission/
+docs/API.md
+docs/CHANGES.md
+docs/DATA_DICTIONARY.md
+docs/PILOT_FIELD_GUIDE.md
+docs/PRIVACY.md
+docs/RUNBOOK.md
 .venv/
