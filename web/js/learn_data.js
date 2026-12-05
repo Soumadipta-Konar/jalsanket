@@ -46,8 +46,8 @@ window.JALSANKET_LEARN_CARDS = [
   {
     id: "flood-checklist",
     category: "preparedness",
-    sourceLabel: "NDMA Flood Preparedness Guidelines",
-    sourceUrl: "https://ndma.gov.in/Natural-Hazards/Floods",
+    sourceLabel: "NDMA SACHET Do's & Don'ts Portal",
+    sourceUrl: "https://sachet.ndma.gov.in/",
     secondaryLabel: "NDMA Official Portal",
     secondaryUrl: "https://ndma.gov.in/",
     lastChecked: "2026-12-05",
@@ -82,10 +82,10 @@ window.JALSANKET_LEARN_CARDS = [
   {
     id: "river-guides",
     category: "rivers",
-    sourceLabel: "Open-Meteo Flood API & CWC Portal",
+    sourceLabel: "CWC Flood Forecasting Portal",
     sourceUrl: "https://ffs.india-water.gov.in/",
-    secondaryLabel: "India-WRIS Water Portal",
-    secondaryUrl: "https://indiawris.gov.in/wris/",
+    secondaryLabel: "Central Water Commission (CWC)",
+    secondaryUrl: "https://cwc.gov.in/",
     lastChecked: "2026-12-05",
     en: {
       title: "3. River & Basin Guides (WB & Bihar Checkpoints)",
@@ -168,9 +168,8 @@ window.JALSANKET_LEARN_CARDS = [
       bullets: [
         "Unified National Emergency Helpline: 112 (Confirmed active nationwide ERSS number; click-to-call in header/footer).",
         "IMD Weather & Heavy Rain Warnings: https://mausam.imd.gov.in/ (Verified HTTP 200 on 2026-12-05).",
-        "CWC Official Flood Forecast: https://ffs.india-water.gov.in/ (Verified HTTP 200 on 2026-12-05).",
-        "India-WRIS Water Information: https://indiawris.gov.in/wris/ (Verified HTTP 200 on 2026-12-05).",
-        "NDMA SACHET Common Alerting Portal: https://sachet.ndma.gov.in/ (Verified HTTP 200 on 2026-12-05).",
+        "CWC Official Portal & Flood Forecasts: https://cwc.gov.in/ & https://ffs.india-water.gov.in/ (Verified HTTP 200 on 2026-12-05).",
+        "NDMA Official Portal & SACHET Alerts: https://ndma.gov.in/ & https://sachet.ndma.gov.in/ (Verified HTTP 200 on 2026-12-05).",
         "State Control Rooms (West Bengal 1070 / WB DMD & Bihar SDMA / DMD): [TO VERIFY] State portals timed out or failed SSL validation during automated check on 2026-12-05 — confirm state helpline numbers directly with District Administration before printing noticeboards."
       ]
     },

@@ -70,6 +70,7 @@ class AuthService:
         self._secret = env_secret.encode("utf-8")
         self._otp_challenges: Dict[str, Dict[str, Any]] = {}
         self._rate_buckets: Dict[str, List[float]] = defaultdict(list)
+        self._revoked_jtis: Dict[str, float] = {}
 
     @staticmethod
     def _parse_email_list(raw: str) -> Set[str]:
@@ -248,7 +249,8 @@ class AuthService:
             raise ValueError("Invalid verification code.")
 
         self._otp_challenges.pop(normalized, None)
-        assigned_role = challenge.get("role") or role
+        # Always enforce current whitelist role at verify time (prevents role fixation)
+        assigned_role = role
         token = self.create_session_token(normalized, role=assigned_role)
         csrf_token = secrets.token_urlsafe(24)
         logger.info("Operator authenticated with role=%s", assigned_role)
@@ -265,12 +267,29 @@ class AuthService:
         payload = {
             "email": email.strip().lower(),
             "role": role,
+            "jti": secrets.token_hex(16),
             "iat": int(time.time()),
             "exp": int(time.time()) + SESSION_TTL_SECONDS,
         }
         payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
         sig = hmac.new(self._secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
         return f"{payload_b64}.{_b64url_encode(sig)}"
+
+    def revoke_token(self, token: Optional[str]) -> None:
+        """Invalidate a session token's jti immediately (session fixation / logout defense)."""
+        if not token or "." not in token:
+            return
+        try:
+            payload_b64, _ = token.split(".", 1)
+            payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+            jti = str(payload.get("jti", ""))
+            exp = float(payload.get("exp", time.time() + SESSION_TTL_SECONDS))
+            if jti:
+                self._revoked_jtis[jti] = exp
+                now = time.time()
+                self._revoked_jtis = {k: v for k, v in self._revoked_jtis.items() if v > now}
+        except Exception:
+            pass
 
     def verify_token(self, token: Optional[str]) -> Optional[Dict[str, Any]]:
         if not token or "." not in token:
@@ -286,6 +305,9 @@ class AuthService:
             payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
             if time.time() > float(payload.get("exp", 0)):
                 return None
+            jti = str(payload.get("jti", ""))
+            if jti and jti in self._revoked_jtis:
+                return None
             email = str(payload.get("email", "")).lower()
             allowed_role = self.get_role_for_email(email)
             if not allowed_role:
@@ -293,9 +315,13 @@ class AuthService:
             token_role = str(payload.get("role", allowed_role)).lower()
             if token_role not in ("admin", "superadmin"):
                 return None
+            # Reject or downgrade any privilege claim above live whitelist role
+            if token_role == "superadmin" and allowed_role != "superadmin":
+                return None
             return {
                 "email": email,
-                "role": token_role,
+                "role": allowed_role,
+                "jti": jti,
                 "exp": payload.get("exp"),
             }
         except Exception:

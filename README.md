@@ -193,7 +193,7 @@ Stations were snapped to active **GloFAS v4** river channel cells via `ml/snap.p
 
 ## 5. Walk-Forward Evaluation Matrix (`2010–2026`)
 
-Evaluated across **17 Walk-Forward test years (`2010–2026`)** against **GloFAS v4 reanalysis** (`all_history` window, `direct` formulation, per-fold causal Gumbel thresholds). Full per-year breakdowns, LOYO (`1998–2026`), event hit rates, and the `2021–2025` Legacy Split appendix live in [docs/model_card.md](docs/model_card.md):
+Evaluated across **17 Walk-Forward test years (`2010–2026`)** against **GloFAS v4 reanalysis** (`all_history` window, `direct` formulation, per-fold causal Gumbel thresholds). Full per-year breakdowns, LOYO (`1998–2026`), Warning diagnostics/trade-offs (`p90` vs `p50` vs weighted vs classifier), and the `2021–2025` Legacy Split appendix live in [docs/model_card.md](docs/model_card.md):
 
 | Station | Horizon | NSE (ML / Persist / Ridge) | Jun–Oct NSE (ML / Persist) | RMSE (m³/s) | p10–p90 Cov. (All / Monsoon) | Mean Width (m³/s) | Watch CSI | Warning CSI |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

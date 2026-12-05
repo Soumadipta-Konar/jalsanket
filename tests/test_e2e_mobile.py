@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 
 import pytest
+from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -65,7 +66,16 @@ def test_mobile_user_journeys_and_offline_fallback(tmp_path):
             page.goto(base_url, wait_until="domcontentloaded")
             page.wait_for_selector(".station-pick-card", timeout=10000)
 
-            # 1. Verify status view & no horizontal overflow on 390px phone
+            # 0. Zero serious/critical axe WCAG accessibility violations on 390px mobile
+            axe_res = Axe().run(page)
+            serious_or_critical = [
+                v for v in axe_res.response.get("violations", [])
+                if v.get("impact") in ("serious", "critical")
+            ]
+            assert not serious_or_critical, f"Axe WCAG violations: {serious_or_critical}"
+
+            # 1. Verify status view, Darakeswar lower-confidence note & no horizontal overflow on 390px phone
+            expect(page.locator("#low-confidence-advisory")).to_be_visible(timeout=8000)
             overflow = page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
             assert overflow is False, "Mobile 390px viewport has horizontal overflow"
 
@@ -99,6 +109,7 @@ def test_mobile_user_journeys_and_offline_fallback(tmp_path):
 
             page.click('[data-tab="composer-screen"]')
             expect(page.locator("#composer-rendered-body")).not_to_be_empty(timeout=8000)
+            expect(page.locator("#composer-rendered-body")).not_to_contain_text("Loading alert message", timeout=8000)
             page.click("#delivery-channel-details summary")
             page.click("#btn-send-simulated")
             page.wait_for_selector("#send-status-msg", state="visible", timeout=8000)

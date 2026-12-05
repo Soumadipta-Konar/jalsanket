@@ -108,16 +108,35 @@ _STATIC_CSP = (
     "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; "
     "font-src 'self' https://fonts.gstatic.com data:; "
     "img-src 'self' data: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; "
-    "connect-src 'self'; "
+    "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; "
     "frame-ancestors 'none'; "
     "base-uri 'self';"
 )
+
+
+MAX_REQUEST_BYTES = 524_288  # 512 KB hard request size guard
 
 
 @app.middleware("http")
 async def security_and_observability_middleware(request: Request, call_next):
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
     start = time.perf_counter()
+
+    content_len = request.headers.get("Content-Length")
+    if content_len and content_len.isdigit() and int(content_len) > MAX_REQUEST_BYTES:
+        return PlainTextResponse(
+            json.dumps({"detail": "Payload exceeds maximum allowed size (512 KB)."}),
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            media_type="application/json",
+        )
+    if request.method in ("POST", "PUT", "PATCH"):
+        body_bytes = await request.body()
+        if len(body_bytes) > MAX_REQUEST_BYTES:
+            return PlainTextResponse(
+                json.dumps({"detail": "Payload exceeds maximum allowed size (512 KB)."}),
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                media_type="application/json",
+            )
 
     # Enforce CSRF double-submit when cookie auth is used on authenticated state-changing routes
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
@@ -169,9 +188,12 @@ def _is_https_request(request: Request) -> bool:
 
 
 def _client_ip(request: Request) -> str:
-    xff = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-    if xff:
-        return xff
+    # Avoid blind trust of leftmost attacker-controlled X-Forwarded-For values:
+    # on Render/reverse proxies take rightmost proxy-appended IP, otherwise peer socket host.
+    if os.getenv("RENDER", "").strip().lower() == "true":
+        xff = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
+        if xff:
+            return xff[-1]
     return request.client.host if request.client else "unknown"
 
 
@@ -430,6 +452,10 @@ def auth_request_otp(req: AuthOTPRequest, request: Request):
 @app.post("/api/auth/verify-otp")
 def auth_verify_otp(req: AuthOTPVerifyRequest, request: Request, response: Response):
     try:
+        # Session fixation defense: revoke any prior session token supplied during login
+        prior_token = _extract_token(request)
+        if prior_token:
+            auth_service.revoke_token(prior_token)
         res = auth_service.verify_otp(req.email, req.otp, client_ip=_client_ip(request))
         is_https = _is_https_request(request)
         response.set_cookie(
@@ -463,7 +489,10 @@ def auth_me(user: Dict[str, Any] = Depends(get_current_user)):
 
 
 @app.post("/api/auth/logout")
-def auth_logout(response: Response):
+def auth_logout(request: Request, response: Response):
+    prior_token = _extract_token(request)
+    if prior_token:
+        auth_service.revoke_token(prior_token)
     response.delete_cookie("jalsanket_session")
     response.delete_cookie("jalsanket_csrf")
     return {"authenticated": False, "role": "public"}

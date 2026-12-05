@@ -7,8 +7,10 @@ Reads models/model_metrics.json + data/stations.json and regenerates:
 So docs never disagree with code or models/model_metrics.json.
 """
 
+import argparse
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -102,6 +104,60 @@ def build_model_card(metrics: Dict[str, Any], stations: List[Dict[str, Any]]) ->
                 f"{a['rmse_ml_m3s']:.1f} | {u['empirical_coverage']*100:.1f}% | {ew['csi']:.2f} / {ewn['csi']:.2f} |"
             )
 
+    # Part B: Warning-level diagnostics, method comparison & trade-off tables
+    part_b_diag_rows = []
+    part_b_cmp_rows = []
+    part_b_tradeoff_rows = []
+    for st_id in station_order:
+        st_m = metrics[st_id]
+        name = st_m["station_name"]
+        wa = st_m.get("warning_analysis", {})
+        diag = wa.get("diagnostics", {})
+        exp = wa.get("experiments", {})
+        for ep in diag.get("episodes", []):
+            if not ep.get("caught_by_p50") or st_id == "darakeswar_arambagh":
+                part_b_diag_rows.append(
+                    f"| **{name}** | `{ep['peak_date']}` | {ep['peak_q_m3s']} | {ep['fold_warning_m3s']} | "
+                    f"+{ep['peak_24h_jump_m3s']} ({ep['surge_ratio_vs_pre']}x) | {ep['rain_during_rise_mm']} mm | "
+                    f"{ep['max_p50_forecast_m3s']} / **{ep['max_p90_forecast_m3s']}** | "
+                    f"{'Yes' if ep['caught_by_p50'] else 'No'} / {'Yes' if ep['caught_by_p90'] else 'No'} | "
+                    f"`{ep['primary_diagnosis']}` |"
+                )
+
+        b = exp.get("baselines", {})
+        op = exp.get("selected_operating_point", {})
+        if b:
+            for m_key, m_lbl in [
+                ("current_p50_median", "Median (`p50 >= Warn`)"),
+                ("upper_p90_trigger", "Upper Quantile (`p90 >= Warn`)"),
+                ("high_flow_weighted_p50", "High-Flow Weighted `p50`"),
+            ]:
+                md = b.get(m_key, {})
+                lead = md.get("mean_lead_days")
+                part_b_cmp_rows.append(
+                    f"| **{name}** | {m_lbl} | {md.get('episodes_hit', 0)}/{md.get('episodes_total', 0)} "
+                    f"({md.get('episode_hit_rate', 0)*100:.1f}%) | {md.get('false_alarms_per_season', 0):.2f} | "
+                    f"{lead if lead is not None else 'N/A'} | {md.get('daily_3d_csi', 0):.3f} |"
+                )
+            if op:
+                lead_op = op.get("mean_lead_days")
+                part_b_cmp_rows.append(
+                    f"| **{name}** | Calibrated Clf (`p >= {op.get('prob_threshold', 0):.2f}`) | "
+                    f"{op.get('episodes_hit', 0)}/{op.get('episodes_total', 0)} "
+                    f"({op.get('episode_hit_rate', 0)*100:.1f}%) | {op.get('false_alarms_per_season', 0):.2f} | "
+                    f"{lead_op if lead_op is not None else 'N/A'} | {op.get('daily_3d_csi', 0):.3f} |"
+                )
+
+        for r in exp.get("classifier_tradeoff_table", []):
+            if r["prob_threshold"] in (0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50):
+                mark = " **(WF Pick)**" if r["prob_threshold"] == op.get("prob_threshold") else ""
+                ld = r.get("mean_lead_days")
+                part_b_tradeoff_rows.append(
+                    f"| **{name}** | `{r['prob_threshold']:.2f}`{mark} | {r['episode_hit_rate']*100:.1f}% "
+                    f"({r['episodes_hit']}/{r['episodes_total']}) | {r['false_alarms_per_season']:.2f} | "
+                    f"{ld if ld is not None else 'N/A'} | {r['daily_3d_csi']:.3f} |"
+                )
+
     th_rows = []
     for st in stations:
         th = st["thresholds"]
@@ -179,11 +235,40 @@ def build_model_card(metrics: Dict[str, Any], stations: List[Dict[str, Any]]) ->
 
 ---
 
-## 5. Honest Assessment & Limitations
-1. **Persistence at 1-Day Lead:** On `Damodar near Udaynarayanpur` (regulated by Maithon/Panchet/Durgapur DVC barrages), `t+1d` channel inertia makes persistence hard to beat cleanly (`NSE` near parity, and rapid gate openings remain unpredictable from rainfall alone). At `t+2d` and `t+3d`, ML consistently beats both persistence and Ridge across all 4 rivers.
-2. **Warning-Level Detection at Longer Leads (Bengal Rivers):** High return-period Warning events (`>= 5-yr`) on flashy/regulated Darakeswar and Damodar remain sparse and difficult at `t+2d`–`t+3d`. Users must treat 3-day forecasts as early situational awareness paired with CWC/IMD/District advisories.
-3. **Dam Regimes Predate 1984:** Major barrages on Damodar (1955–1959), Kosi (1963), and Gandak (1969) all predate GloFAS v4's `1997–2026` record, so no artificial post-1997 structural break flag was added.
-4. **No Physical Gauge Telemetry Yet:** Public India-WRIS/CWC portals provide web visualization/bulletins rather than an openly licensed, unauthenticated programmatic daily discharge API; CWC comparison remains scheduled for the Feb–Mar 2027 validation phase.
+## 5. Warning-Level Event Diagnostics & Detection Methods (Walk-Forward `2010–2026`)
+
+### 5A. Root-Cause Diagnosis of Missed Darakeswar Warning Peaks
+In Walk-Forward `2010–2026` evaluation, median regression (`p50`) missed **4/4** `Warning` (`>= 5-yr`) episodes on **Darakeswar at Arambagh** (`docs/screens/warning_diag_darakeswar_arambagh.png`), while catching `4/4` on Damodar, `6/6` on Kosi, and `6/6` on Gandak within the episode issue window:
+
+| Station | Peak Date | Peak Flow (m³/s) | Fold Warn (m³/s) | 24h Jump (m³/s) | Rise-Window Rain | Max `p50` / `p90` Pred | `p50` / `p90` Caught? | Primary Diagnosis |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+{chr(10).join(part_b_diag_rows)}
+
+- **Why Darakeswar Missed Under `p50`:** Darakeswar drains steep Chota Nagpur lateritic slopes into the flat Arambagh/Hooghly floodplain ([CWC](https://cwc.gov.in/)). Multi-day storms (`127–211 mm` over the rise window) produce sudden `+208` to `+443 m³/s` 24-hour jumps largely invisible before storm rainfall begins (`t+2d..t+3d`). Even after rising starts (`434–547 m³/s`), tree-leaf median averaging (`p50`) damps peaks to `596–680 m³/s` (`10–24%` below the `738–786 m³/s` Warning line), whereas the upper quantile **`p90` (`754–812 m³/s`) catches 3/4** (`2011-06-18`, `2021-09-22`, `2024-09-17`), missing only `2013-10-26` by `2.9 m³/s`.
+- **Why Damodar 3-Day CSI Drops Despite Reservoir Catchment:** Lower Damodar flows at Udaynarayanpur are regulated by Maithon, Panchet, and Durgapur Barrage operations ([DVC](https://www.dvc.gov.in/) / [CWC](https://cwc.gov.in/)). Unannounced gate releases cannot be inferred from daily catchment rainfall 2–3 days ahead.
+
+### 5B. Walk-Forward Comparison Across Warning Detection Strategies (`17 Monsoon Seasons`)
+
+| Station | Detection Method | Episode Hit Rate | False Alarms / Season | Mean Lead (d) | Daily 3d CSI |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+{chr(10).join(part_b_cmp_rows)}
+
+### 5C. Calibrated Classifier Probability Threshold Trade-Off Table (`2010–2026` Walk-Forward)
+*Operating points selected strictly by pooled Walk-Forward `Episode F1` subject to `<= 1.5` false alarms/season (never tuned on 2026 alone).*
+
+| Station | Prob Threshold | Hit Rate (Episodes) | False Alarms / Season | Mean Lead (d) | Daily 3d CSI |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+{chr(10).join(part_b_tradeoff_rows)}
+
+- **Honest Scientific Finding:** Because `>= 5-yr` Warning events occur on `< 0.5%` of days, collapsing flow magnitudes into binary `0/1` classifier labels discards magnitude trend information near the threshold and loses to quantile/weighted regression at tolerable false-alarm budgets. **`p90` upper-bound triggering** improves Darakeswar episode detection from **0/4 (0%) to 3/4 (75%)** at **0.18 false alarms/season** (`3` false-alarm clusters over 17 seasons) and improves Kosi `3d CSI` from **0.460 to 0.612** (`0.24 FA/yr`). **High-flow sample weighting** lifts Damodar `3d CSI` (`0.217 -> 0.360`) and trims Gandak false alarms (`0.29 -> 0.24 FA/yr`).
+- **Mandatory Darakeswar Lower-Confidence Disclosure:** Because Darakeswar multi-day Warning skill remains low-confidence (`p50` `0/4`; `p90` daily `3d CSI = 0.188`, `2013-10-26` still missed), the UI explicitly displays a **Lower-Confidence Notice** on Darakeswar advising users to follow [CWC](https://cwc.gov.in/) / [IMD](https://mausam.imd.gov.in/) notices during monsoon downpours.
+
+---
+
+## 6. Honest Assessment & Limitations
+1. **Persistence at 1-Day Lead:** On `Damodar near Udaynarayanpur` (regulated by Maithon/Panchet/Durgapur [DVC](https://www.dvc.gov.in/) barrages), `t+1d` channel inertia makes persistence close (`0.985` vs `0.978` NSE), and gate openings remain unobservable from rainfall alone.
+2. **Dam Regimes Predate 1984:** Major barrages on Damodar (1955–1959), Kosi (1963), and Gandak (1969) predate GloFAS v4's `1997–2026` record.
+3. **No Physical Gauge Telemetry Yet:** Official [CWC Flood Forecasting](https://ffs.india-water.gov.in/) comparison remains scheduled for the 2027 validation phase.
 
 ---
 
@@ -239,10 +324,8 @@ def build_prototype_summary(metrics: Dict[str, Any], stations: List[Dict[str, An
 """
 
 
-def update_readme_tables(readme_path: Path, metrics: Dict[str, Any], stations: List[Dict[str, Any]]) -> None:
+def render_readme_updated(readme_text: str, metrics: Dict[str, Any], stations: List[Dict[str, Any]]) -> str:
     meta = metrics["_meta"]
-    text = readme_path.read_text(encoding="utf-8")
-
     th_lines = [
         f"| `{st['id']}` | {st['river']} | {st['district']}, {st['state']} | `{st['snapped_lat']:.3f}°N, {st['snapped_lon']:.3f}°E` | "
         f"`{_fmt_num(st['thresholds']['watch'])} m³/s` | `{_fmt_num(st['thresholds']['warning'])} m³/s` | `{_fmt_num(st['thresholds']['danger'])} m³/s` |"
@@ -277,25 +360,53 @@ Stations were snapped to active **GloFAS v4** river channel cells via `ml/snap.p
 
 ## 5. Walk-Forward Evaluation Matrix (`2010–2026`)
 
-Evaluated across **17 Walk-Forward test years (`2010–2026`)** against **GloFAS v4 reanalysis** (`{meta['winning_window']}` window, `{meta['winning_formulation']}` formulation, per-fold causal Gumbel thresholds). Full per-year breakdowns, LOYO (`1998–2026`), event hit rates, and the `2021–2025` Legacy Split appendix live in [docs/model_card.md](docs/model_card.md):
+Evaluated across **17 Walk-Forward test years (`2010–2026`)** against **GloFAS v4 reanalysis** (`{meta['winning_window']}` window, `{meta['winning_formulation']}` formulation, per-fold causal Gumbel thresholds). Full per-year breakdowns, LOYO (`1998–2026`), Warning diagnostics/trade-offs (`p90` vs `p50` vs weighted vs classifier), and the `2021–2025` Legacy Split appendix live in [docs/model_card.md](docs/model_card.md):
 
 | Station | Horizon | NSE (ML / Persist / Ridge) | Jun–Oct NSE (ML / Persist) | RMSE (m³/s) | p10–p90 Cov. (All / Monsoon) | Mean Width (m³/s) | Watch CSI | Warning CSI |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 {chr(10).join(wf_lines)}"""
 
-    pattern = re.compile(r"## 4\. Monitored River Checkpoints.*?(?=\n- \*\*Honest Persistence Check)", re.DOTALL)
-    if pattern.search(text):
-        updated = pattern.sub(new_sec4_5 + "\n", text, count=1)
-        readme_path.write_text(updated, encoding="utf-8")
+    pattern = re.compile(r"## 4\. Monitored River Checkpoints.*?(?=\n- \*\*Honest Walk-Forward Check)", re.DOTALL)
+    if pattern.search(readme_text):
+        return pattern.sub(new_sec4_5 + "\n", readme_text, count=1)
+    return readme_text
+
+
+def update_readme_tables(readme_path: Path, metrics: Dict[str, Any], stations: List[Dict[str, Any]]) -> None:
+    updated = render_readme_updated(readme_path.read_text(encoding="utf-8"), metrics, stations)
+    readme_path.write_text(updated, encoding="utf-8")
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate or verify JalSanket reports against models/model_metrics.json")
+    parser.add_argument("--check", action="store_true", help="Fail non-zero if any generated doc disagrees with models/model_metrics.json")
+    args = parser.parse_args()
+
     metrics = json.loads(Path("models/model_metrics.json").read_text(encoding="utf-8"))
     stations = json.loads(Path("data/stations.json").read_text(encoding="utf-8"))
 
-    Path("docs/model_card.md").write_text(build_model_card(metrics, stations), encoding="utf-8")
-    Path("docs/prototype_summary.md").write_text(build_prototype_summary(metrics, stations), encoding="utf-8")
-    update_readme_tables(Path("README.md"), metrics, stations)
+    expected_mc = build_model_card(metrics, stations)
+    expected_ps = build_prototype_summary(metrics, stations)
+    readme_path = Path("README.md")
+    expected_rm = render_readme_updated(readme_path.read_text(encoding="utf-8"), metrics, stations)
+
+    if args.check:
+        mismatches = []
+        if Path("docs/model_card.md").read_text(encoding="utf-8") != expected_mc:
+            mismatches.append("docs/model_card.md")
+        if Path("docs/prototype_summary.md").read_text(encoding="utf-8") != expected_ps:
+            mismatches.append("docs/prototype_summary.md")
+        if readme_path.read_text(encoding="utf-8") != expected_rm:
+            mismatches.append("README.md")
+        if mismatches:
+            print(f"ERROR: Documentation is out of sync with models/model_metrics.json: {mismatches}", file=sys.stderr)
+            sys.exit(1)
+        print("OK: docs/model_card.md, docs/prototype_summary.md, and README.md match models/model_metrics.json.")
+        return
+
+    Path("docs/model_card.md").write_text(expected_mc, encoding="utf-8")
+    Path("docs/prototype_summary.md").write_text(expected_ps, encoding="utf-8")
+    readme_path.write_text(expected_rm, encoding="utf-8")
     print("Regenerated docs/model_card.md, docs/prototype_summary.md, and README.md metric tables.")
 
 

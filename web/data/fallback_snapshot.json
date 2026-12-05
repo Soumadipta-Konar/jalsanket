@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-05T11:59:02.032058+00:00",
+  "generated_at_utc": "2026-12-05T13:36:02.739821+00:00",
   "stations": [
     {
       "id": "darakeswar_arambagh",
@@ -167,7 +167,7 @@
           "cwc_note": "Model-relative hydrological thresholds derived from GloFAS v4 reanalysis (1997-2026). Not official CWC gauge warning/danger levels."
         }
       },
-      "current_time_utc": "2026-12-05T11:59:07.166424+00:00",
+      "current_time_utc": "2026-12-05T13:36:16.688608+00:00",
       "data_source_disclaimer": "Modelled discharge (GloFAS via Open-Meteo). Not physical CWC gauge observation.",
       "attribution": "Open-Meteo.com, Copernicus / GloFAS",
       "open_meteo_status": {
@@ -188,6 +188,13 @@
         "expected_window": "No flood expected in next 72 hours",
         "rationale": "Projected discharge peak (22.2 m³/s) remains below the 2-year model Watch threshold (497.0 m³/s)."
       },
+      "confidence_advisory": {
+        "low_confidence": true,
+        "p90_warning_advisory": false,
+        "watch_probability_1_3d": null,
+        "warning_probability_1_3d": null,
+        "advisory_note": "Lower confidence on Darakeswar sudden rises: median forecasts (p50) missed 4/4 historical Warning crests in 2010–2026 Walk-Forward checks due to fast steep-slope storm surges (p90 upper bound caught 3/4 at 0.18 false alarms/season). Follow CWC/IMD and District warnings during heavy rain even when status reads Safe/Watch."
+      },
       "rainfall_caveat": {
         "elevated_local_rain": false,
         "max_24h_rain_mm": 0.0,
@@ -200,6 +207,8 @@
         "tracks_above_watch": 0,
         "tracks_above_warning": 0,
         "tracks_above_danger": 0,
+        "p90_warning_advisory": false,
+        "p90_peak_m3s": 24.6,
         "projected_peak_date": "2026-12-06",
         "projected_peak_m3s": 22.2,
         "recommended_sms_level": "watch",
@@ -478,7 +487,7 @@
           "cwc_note": "Model-relative hydrological thresholds derived from GloFAS v4 reanalysis (1997-2026). Not official CWC gauge warning/danger levels."
         }
       },
-      "current_time_utc": "2026-12-05T11:59:10.647880+00:00",
+      "current_time_utc": "2026-12-05T13:36:26.248251+00:00",
       "data_source_disclaimer": "Modelled discharge (GloFAS via Open-Meteo). Not physical CWC gauge observation.",
       "attribution": "Open-Meteo.com, Copernicus / GloFAS",
       "open_meteo_status": {
@@ -494,10 +503,17 @@
       "alert": {
         "level": "NORMAL",
         "is_rising_fast": false,
-        "peak_forecast_m3s": 102.5,
+        "peak_forecast_m3s": 102.3,
         "delta_24h_m3s": -5.3,
         "expected_window": "No flood expected in next 72 hours",
-        "rationale": "Projected discharge peak (102.5 m³/s) remains below the 2-year model Watch threshold (1372.1 m³/s)."
+        "rationale": "Projected discharge peak (102.3 m³/s) remains below the 2-year model Watch threshold (1372.1 m³/s)."
+      },
+      "confidence_advisory": {
+        "low_confidence": false,
+        "p90_warning_advisory": false,
+        "watch_probability_1_3d": null,
+        "warning_probability_1_3d": null,
+        "advisory_note": null
       },
       "rainfall_caveat": {
         "elevated_local_rain": false,
@@ -511,8 +527,10 @@
         "tracks_above_watch": 0,
         "tracks_above_warning": 0,
         "tracks_above_danger": 0,
+        "p90_warning_advisory": false,
+        "p90_peak_m3s": 131.5,
         "projected_peak_date": "2026-12-06",
-        "projected_peak_m3s": 102.5,
+        "projected_peak_m3s": 102.3,
         "recommended_sms_level": "watch",
         "preparedness_checklist": [
           "Maintain routine daily GloFAS & rainfall monitoring",
@@ -688,9 +706,9 @@
       "glofas_7d_forecast": [
         {
           "date": "2026-12-06",
-          "median_m3s": 102.51,
-          "p25_m3s": 102.51,
-          "p75_m3s": 102.51,
+          "median_m3s": 102.28,
+          "p25_m3s": 102.28,
+          "p75_m3s": 102.28,
           "rain_forecast_mm": 0.0
         },
         {
@@ -789,7 +807,7 @@
           "cwc_note": "Model-relative hydrological thresholds derived from GloFAS v4 reanalysis (1997-2026). Not official CWC gauge warning/danger levels."
         }
       },
-      "current_time_utc": "2026-12-05T11:59:14.147107+00:00",
+      "current_time_utc": "2026-12-05T13:36:35.199682+00:00",
       "data_source_disclaimer": "Modelled discharge (GloFAS via Open-Meteo). Not physical CWC gauge observation.",
       "attribution": "Open-Meteo.com, Copernicus / GloFAS",
       "open_meteo_status": {
@@ -810,6 +828,13 @@
         "expected_window": "No flood expected in next 72 hours",
         "rationale": "Projected discharge peak (4120.0 m³/s) remains below the 2-year model Watch threshold (49303.8 m³/s)."
       },
+      "confidence_advisory": {
+        "low_confidence": false,
+        "p90_warning_advisory": false,
+        "watch_probability_1_3d": null,
+        "warning_probability_1_3d": null,
+        "advisory_note": null
+      },
       "rainfall_caveat": {
         "elevated_local_rain": false,
         "max_24h_rain_mm": 0.0,
@@ -822,6 +847,8 @@
         "tracks_above_watch": 0,
         "tracks_above_warning": 0,
         "tracks_above_danger": 0,
+        "p90_warning_advisory": false,
+        "p90_peak_m3s": 4157.5,
         "projected_peak_date": "2026-12-06",
         "projected_peak_m3s": 4120.0,
         "recommended_sms_level": "watch",
@@ -1028,7 +1055,7 @@
         {
           "date": "2026-12-10",
           "median_m3s": 3800.89,
-          "p25_m3s": 3792.15,
+          "p25_m3s": 3800.89,
           "p75_m3s": 3800.89,
           "rain_forecast_mm": 0.0
         },
@@ -1100,7 +1127,7 @@
           "cwc_note": "Model-relative hydrological thresholds derived from GloFAS v4 reanalysis (1997-2026). Not official CWC gauge warning/danger levels."
         }
       },
-      "current_time_utc": "2026-12-05T11:59:17.642834+00:00",
+      "current_time_utc": "2026-12-05T13:36:42.429960+00:00",
       "data_source_disclaimer": "Modelled discharge (GloFAS via Open-Meteo). Not physical CWC gauge observation.",
       "attribution": "Open-Meteo.com, Copernicus / GloFAS",
       "open_meteo_status": {
@@ -1121,6 +1148,13 @@
         "expected_window": "No flood expected in next 72 hours",
         "rationale": "Projected discharge peak (3096.4 m³/s) remains below the 2-year model Watch threshold (39163.2 m³/s)."
       },
+      "confidence_advisory": {
+        "low_confidence": false,
+        "p90_warning_advisory": false,
+        "watch_probability_1_3d": null,
+        "warning_probability_1_3d": null,
+        "advisory_note": null
+      },
       "rainfall_caveat": {
         "elevated_local_rain": false,
         "max_24h_rain_mm": 0.0,
@@ -1133,6 +1167,8 @@
         "tracks_above_watch": 0,
         "tracks_above_warning": 0,
         "tracks_above_danger": 0,
+        "p90_warning_advisory": false,
+        "p90_peak_m3s": 3145.2,
         "projected_peak_date": "2026-12-06",
         "projected_peak_m3s": 3096.4,
         "recommended_sms_level": "watch",
@@ -1317,37 +1353,37 @@
         },
         {
           "date": "2026-12-07",
-          "median_m3s": 3032.89,
-          "p25_m3s": 3032.89,
-          "p75_m3s": 3032.89,
+          "median_m3s": 3039.89,
+          "p25_m3s": 3039.89,
+          "p75_m3s": 3039.89,
           "rain_forecast_mm": 0.0
         },
         {
           "date": "2026-12-08",
           "median_m3s": 2984.38,
-          "p25_m3s": 2977.52,
+          "p25_m3s": 2984.38,
           "p75_m3s": 2984.38,
           "rain_forecast_mm": 0.0
         },
         {
           "date": "2026-12-09",
-          "median_m3s": 2950.21,
+          "median_m3s": 2943.42,
           "p25_m3s": 2943.42,
-          "p75_m3s": 2950.21,
+          "p75_m3s": 2943.42,
           "rain_forecast_mm": 0.0
         },
         {
           "date": "2026-12-10",
-          "median_m3s": 2923.15,
-          "p25_m3s": 2923.15,
-          "p75_m3s": 2923.15,
+          "median_m3s": 2916.43,
+          "p25_m3s": 2916.43,
+          "p75_m3s": 2916.43,
           "rain_forecast_mm": 0.0
         },
         {
           "date": "2026-12-11",
-          "median_m3s": 2896.34,
+          "median_m3s": 2889.68,
           "p25_m3s": 2889.68,
-          "p75_m3s": 2896.34,
+          "p75_m3s": 2889.68,
           "rain_forecast_mm": 0.0
         }
       ],

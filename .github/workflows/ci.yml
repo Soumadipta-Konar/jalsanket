@@ -29,6 +29,9 @@ jobs:
           flake8 app ml --max-line-length=135 --ignore=E501,W503,W291,W293
           mypy app --ignore-missing-imports
 
+      - name: Verify generated docs match model_metrics.json
+        run: python -m ml.generate_reports --check
+
       - name: Run unit, security, model, leakage, and E2E tests
         env:
           TWILIO_ENABLED: "false"

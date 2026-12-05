@@ -2,8 +2,22 @@
 Pydantic Schemas for JalSanket API requests and responses (v2).
 """
 
+import re
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator
+
+
+def _reject_unsafe_markup_or_formula(val: Optional[str], allow_plus_phone: bool = False) -> Optional[str]:
+    """Block HTML/script tags (XSS) and spreadsheet formula trigger prefixes."""
+    if val is None:
+        return None
+    if "<" in val or ">" in val or re.search(r"javascript\s*:", val, re.I):
+        raise ValueError("HTML markup or script URIs are not allowed in text fields.")
+    if val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+        if allow_plus_phone and re.fullmatch(r"\+[0-9]{8,15}", val.strip()):
+            return val
+        raise ValueError("Text fields may not start with spreadsheet formula characters (=, +, -, @).")
+    return val
 
 
 class AuthOTPRequest(BaseModel):
@@ -23,6 +37,11 @@ class AlertPreviewRequest(BaseModel):
     window: Optional[str] = Field("24-48 hrs", max_length=60, description="Expected crossing window")
     emergency: Optional[str] = Field("112", max_length=20, description="Emergency telephone number")
 
+    @field_validator("village", "river", "window", "emergency")
+    @classmethod
+    def sanitize_preview_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _reject_unsafe_markup_or_formula(v, allow_plus_phone=True)
+
 
 class AlertSendRequest(BaseModel):
     recipient: str = Field(..., min_length=3, max_length=40, description="Recipient phone number (+91...) or subscriber id")
@@ -35,6 +54,11 @@ class AlertSendRequest(BaseModel):
     provider: Optional[str] = Field(None, description="Provider override: mock, twilio, msg91")
     dry_run: bool = Field(False, description="Validate & record dry run without carrier dispatch or cap burn")
 
+    @field_validator("village", "river", "window")
+    @classmethod
+    def sanitize_send_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _reject_unsafe_markup_or_formula(v)
+
 
 class SubscriberCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=80, description="Recipient or field officer name")
@@ -43,6 +67,11 @@ class SubscriberCreateRequest(BaseModel):
     village: str = Field(..., min_length=1, max_length=80, description="Assigned village name")
     language: str = Field("bn", description="Preferred alert language: en, bn, hi, bho, mai")
     role_title: Optional[str] = Field("Test Phone / Field Officer", max_length=80, description="Role or designation")
+
+    @field_validator("name", "village", "role_title")
+    @classmethod
+    def sanitize_subscriber_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _reject_unsafe_markup_or_formula(v)
 
 
 class SubscriberImportRequest(BaseModel):
@@ -66,6 +95,12 @@ class TemplateUpdateRequest(BaseModel):
     language: str = Field(..., description="Language code: en, bn, hi, bho, mai")
     text: str = Field(..., min_length=10, max_length=400, description="Template body containing {village}, {river}, {window}, {emergency}")
     review_status: str = Field("draft", description="draft or native_reviewed")
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_template_text(cls, v: str) -> str:
+        res = _reject_unsafe_markup_or_formula(v)
+        return res or v
 
 
 class ThresholdUpdateRequest(BaseModel):
