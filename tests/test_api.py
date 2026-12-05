@@ -18,7 +18,7 @@ And tests failure paths:
 
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from app.main import app, auth_service, open_meteo_client
+from app.main import app, auth_service, mock_provider, open_meteo_client
 
 client = TestClient(app)
 
@@ -83,8 +83,10 @@ def test_preview_alert_endpoint():
     assert data["segment_info"]["fits_in_two_segments"] is True
 
 
-def test_send_alert_requires_auth_and_logs_when_authenticated(monkeypatch):
+def test_send_alert_requires_auth_and_logs_when_authenticated(monkeypatch, tmp_path):
     monkeypatch.setenv("ADMIN_WHITELIST_EMAILS", "operator@jalsanket.local")
+    monkeypatch.setattr(mock_provider, "log_path", tmp_path / "alerts_log.json")
+    monkeypatch.setattr(mock_provider, "_memory_log", [])
     payload = {
         "recipient": "+919876543210",
         "station_id": "darakeswar_arambagh",

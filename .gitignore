@@ -8,3 +8,6 @@ htmlcov/
 .DS_Store
 .env
 .env.local
+*_BUILD_PROMPT.md
+data/alerts_log.json
+data/subscribers.json

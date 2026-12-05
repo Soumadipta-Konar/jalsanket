@@ -6,7 +6,7 @@ and Real Twilio / MSG91 SMS Provider HTTP formatting.
 from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
-from app.main import app, auth_service, subscriber_service
+from app.main import app, auth_service, mock_provider, subscriber_service
 
 
 @pytest.fixture
@@ -63,6 +63,8 @@ def test_email_whitelist_otp_never_leaks_and_verifies(monkeypatch, anon_client):
 def test_subscriber_rbac_and_station_broadcast(monkeypatch, tmp_path, anon_client):
     monkeypatch.setenv("ADMIN_WHITELIST_EMAILS", "admin@jalsanket.local")
     monkeypatch.setattr(subscriber_service, "file_path", tmp_path / "subscribers.json")
+    monkeypatch.setattr(mock_provider, "log_path", tmp_path / "alerts_log.json")
+    monkeypatch.setattr(mock_provider, "_memory_log", [])
     subscriber_service._subscribers = []
 
     # Unauthenticated access blocked
@@ -104,8 +106,10 @@ def test_subscriber_rbac_and_station_broadcast(monkeypatch, tmp_path, anon_clien
     assert del_resp.status_code == 200
 
 
-def test_twilio_real_sms_http_integration(monkeypatch, anon_client):
+def test_twilio_real_sms_http_integration(monkeypatch, tmp_path, anon_client):
     monkeypatch.setenv("ADMIN_WHITELIST_EMAILS", "admin@jalsanket.local")
+    monkeypatch.setattr(mock_provider, "log_path", tmp_path / "alerts_log.json")
+    monkeypatch.setattr(mock_provider, "_memory_log", [])
     monkeypatch.setenv("TWILIO_ENABLED", "true")
     monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC1234567890")
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "secret_token")
