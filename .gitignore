@@ -11,3 +11,4 @@ htmlcov/
 *_BUILD_PROMPT.md
 data/alerts_log.json
 data/subscribers.json
+data/forecast_snapshots.json
