@@ -21,6 +21,12 @@
   <b>Live Deployment:</b> <a href="https://jalsanket.vercel.app/">https://jalsanket.vercel.app/</a> (Frontend on Vercel) &bull; <a href="https://jalsanket.onrender.com/healthz">https://jalsanket.onrender.com</a> (FastAPI ML Backend on Render)
 </p>
 
+## Demo Video (20s Walkthrough)
+
+<video src="jalsanket.mp4" width="100%" controls playsinline></video>
+
+> **[Watch / Download JalSanket Demo Video (`jalsanket.mp4`)](https://github.com/Soumadipta-Konar/jalsanket/blob/main/jalsanket.mp4)** — 20-second walkthrough covering the 4 river basins, `2024-09-16` Darakeswar flood surge replay, and 2-segment multilingual village SMS.
+
 <p align="center">
   <img src="https://readme-typing-svg.demolab.com/?font=JetBrains+Mono&size=15&pause=1300&color=38BDF8&center=true&vCenter=true&width=880&lines=1-3+Day+River+Discharge+Forecasts+(t%2B1d%2C+t%2B2d%2C+t%2B3d)+for+Kosi%2C+Gandak%2C+Darakeswar+%26+Damodar;Strictly+Causal+ML+Features+(%E2%89%A4+t)+%2B+Pre-Test+Gumbel+Thresholds+(1984-2020);Monotonic+Non-Crossing+%5Bp10%2C+p90%5D+Uncertainty+Ribbons+%26+Persistence+Benchmarks;Everyday+3-Tab+UI+(EN%2FHI%2FBN)+%2B+UCS-2+Safe+Village+SMS+(%E2%89%A4134+chars)+in+5+Languages" alt="JalSanket Typing Highlights">
 </p>
