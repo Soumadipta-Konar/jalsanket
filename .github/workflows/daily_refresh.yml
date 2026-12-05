@@ -1,0 +1,29 @@
+name: Daily Forecast Refresh & Keep-Alive
+
+on:
+  schedule:
+    - cron: "30 1 * * *" # 07:00 IST daily
+  workflow_dispatch:
+
+jobs:
+  refresh-snapshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Wake Render backend & refresh local fallback snapshot
+        run: |
+          curl -fsS --retry 3 --retry-delay 10 https://jalsanket.onrender.com/healthz || true
+          for st in darakeswar_arambagh damodar_udaynarayanpur kosi_kursela gandak_hajipur; do
+            curl -fsS --max-time 25 "https://jalsanket.onrender.com/api/station/${st}/live" > /dev/null || true
+          done
+          python -m app.refresh_snapshots

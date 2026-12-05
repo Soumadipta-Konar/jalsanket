@@ -3,16 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0">
+  <meta name="description" content="JalSanket: 1-3 day modelled river flood outlook, replay verification, preparedness guides, and multilingual village SMS composer for West Bengal and Bihar.">
+  <meta name="theme-color" content="#0B3D6E">
   <title>JalSanket (জলসংকেত / जलसंकेत) - Flood Outlook & Village Alerts</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/static/assets/icon-192.png">
 
-  <!-- Leaflet CSS -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
   <!-- UX4G / GIGW Inspired Stylesheet -->
-  <link rel="stylesheet" href="/static/css/styles.css?v=ux4g5">
-
-  <!-- Leaflet JS & Chart.js -->
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/css/styles.css?v=v2">
 </head>
 <body>
   <a href="#main-content" class="skip-link" data-i18n="skipToMain">Skip to main content</a>
@@ -72,7 +70,7 @@
     </div>
   </header>
 
-  <!-- Simple 3-Tab Navigation -->
+  <!-- Simple 4-Tab Navigation -->
   <nav class="primary-nav" aria-label="Primary navigation">
     <div class="primary-nav-inner" role="tablist">
       <button type="button" class="tab-btn active" data-tab="status-screen" role="tab" aria-selected="true">
@@ -80,6 +78,9 @@
       </button>
       <button type="button" class="tab-btn" data-tab="composer-screen" role="tab" aria-selected="false">
         <span class="nav-txt-alerts" data-i18n="tabAlerts">Village Alerts (SMS)</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="learn-screen" role="tab" aria-selected="false">
+        <span class="nav-txt-learn" data-i18n="tabLearn">Learn &amp; Guides</span>
       </button>
       <button type="button" class="tab-btn" data-tab="info-screen" role="tab" aria-selected="false">
         <span class="nav-txt-about" data-i18n="tabInfo">Accuracy &amp; Info</span>
@@ -89,6 +90,10 @@
 
   <!-- Main Content Area -->
   <main class="main-container" id="main-content" tabindex="-1">
+    <div id="network-fallback-banner" class="gov-notice gov-notice-warning" style="display: none;" role="status" aria-live="polite"></div>
+    <div id="draft-ui-notice" class="gov-notice" style="display: none; font-size: 13px;">
+      Draft translation notice: non-English UI text has not yet completed native-speaker sign-off. Always verify official IMD/CWC bulletins.
+    </div>
     <div class="page-title-bar" style="margin-bottom: 14px;">
       <h1 id="page-title-h1" data-i18n="tabStatus">Flood Status</h1>
     </div>
@@ -98,6 +103,11 @@
       <div class="gov-panel" style="margin-bottom: 16px;">
         <h2 class="gov-panel-heading" data-i18n="pickRiverHeading">1. Choose your river / area</h2>
         <div class="station-picker-grid" id="stations-list-container"></div>
+        <div style="margin-top: 12px; display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+          <label for="my-village-select" class="form-label" style="margin:0;font-size:14px;" data-i18n="myVillageLabel">My area near river (saved on device):</label>
+          <select id="my-village-select" class="form-control" style="max-width:260px;"></select>
+          <span id="my-village-note" class="field-help" style="margin:0;">Refers to vicinity near the ~5 km river checkpoint — not a house-level inundation claim.</span>
+        </div>
         <!-- Kept synced for deep-links/accessibility -->
         <select id="station-select" class="form-control" style="display:none;" aria-hidden="true"></select>
       </div>
@@ -125,7 +135,10 @@
 
         <div class="btn-row" style="margin-top:12px;margin-bottom:0;">
           <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-jump-to-composer" data-i18n="btnOpenAlertComposer">Open Village SMS / Voice Alert</button>
+          <button type="button" class="btn-gov-outline btn-gov-sm" id="btn-share-status" data-i18n="btnShareStatus">Share Status</button>
+          <button type="button" class="btn-gov-outline btn-gov-sm" id="btn-print-notice" data-i18n="btnPrintNotice">Print Panchayat Notice</button>
         </div>
+        <div id="share-status-feedback" class="field-help" style="display:none;margin-top:6px;" aria-live="polite"></div>
       </div>
 
       <!-- Simple 3-Day Forecast Cards (Tomorrow, Day 2, Day 3) -->
@@ -164,18 +177,18 @@
       </details>
 
       <details class="gov-accordion" id="map-graph-details">
-        <summary class="gov-accordion-summary" data-i18n="graphSummary">River flow graph &amp; test past floods (2021–2025 — tap to open)</summary>
+        <summary class="gov-accordion-summary" data-i18n="graphSummary">River flow graph &amp; test past floods (2010–2026 — tap to open)</summary>
         <div class="gov-accordion-body">
           <div class="mode-toggle-group" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
             <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-mode-live" data-i18n="btnLiveMode">Current Forecast</button>
-            <button type="button" class="btn-gov-outline btn-gov-sm" id="btn-mode-replay" data-i18n="btnReplayMode">Test Past Floods (2021–2025)</button>
+            <button type="button" class="btn-gov-outline btn-gov-sm" id="btn-mode-replay" data-i18n="btnReplayMode">Test Past Floods (2010–2026)</button>
           </div>
 
           <div class="gov-notice gov-notice-warning" id="hindcast-controls-panel" style="display: none;">
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px;">
               <strong data-i18n="hindcastModeTitle">Past Flood Replay:</strong>
               <span data-i18n="hindcastModeDesc">See what the model predicted before a real past flood:</span>
-              <input type="date" id="replay-date-picker" class="form-control" style="width:auto;" min="2021-01-01" max="2025-12-25" value="2021-08-01">
+              <input type="date" id="replay-date-picker" class="form-control" style="width:auto;" min="2010-01-01" max="2026-12-01" value="2024-09-16">
               <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-run-replay" data-i18n="btnRunReplay">Show Past Flood</button>
             </div>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
@@ -318,10 +331,16 @@
             </div>
           </div>
 
-          <div class="btn-row">
+          <div class="btn-row" style="align-items:center;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:14px;cursor:pointer;">
+              <input type="checkbox" id="comp-dry-run-checkbox"> Dry run (validate &amp; log without carrier dispatch)
+            </label>
             <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-send-simulated">
               <span id="btn-send-label">Send simulated alert (log only)</span>
             </button>
+          </div>
+          <div id="superadmin-role-note" class="field-help" style="display:none;color:var(--color-warning);">
+            Signed in as Admin (compose &amp; preview only). Sending, broadcasting, directory edits, and threshold overrides require Superadmin.
           </div>
 
           <div class="table-scroll" style="margin-top: 10px;">
@@ -343,9 +362,15 @@
         <div class="gov-accordion-body">
           <div class="panel-header-flex">
             <span class="field-help" data-i18n="directoryHelp">Add verified field test numbers or broadcast to registered station officers.</span>
-            <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-broadcast-station" data-i18n="btnBroadcastStation">
-              Broadcast to registered numbers
-            </button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn-gov-outline btn-gov-sm" id="btn-export-csv">Export CSV</button>
+              <label class="btn-gov-outline btn-gov-sm" style="cursor:pointer;margin:0;">
+                Import CSV <input type="file" id="csv-import-input" accept=".csv,text/csv" style="display:none;">
+              </label>
+              <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-broadcast-station" data-i18n="btnBroadcastStation">
+                Broadcast to registered numbers
+              </button>
+            </div>
           </div>
           <div class="directory-add-grid">
             <div class="form-row">
@@ -387,7 +412,7 @@
       </details>
 
       <details class="gov-accordion" id="audit-log-details">
-        <summary class="gov-accordion-summary" data-i18n="auditLogSummary">Sent test message history (tap to view)</summary>
+        <summary class="gov-accordion-summary" data-i18n="auditLogSummary">Sent test message history &amp; river outcome check (tap to view)</summary>
         <div class="gov-accordion-body">
           <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
             <button type="button" id="btn-refresh-logs" class="btn-gov-outline btn-gov-sm" data-i18n="btnRefreshLog">Refresh</button>
@@ -404,11 +429,34 @@
                   <th scope="col">Lang</th>
                   <th scope="col">Length</th>
                   <th scope="col">Message</th>
-                  <th scope="col">Status</th>
+                  <th scope="col">Status / Outcome</th>
                 </tr>
               </thead>
               <tbody id="alert-logs-tbody"></tbody>
             </table>
+          </div>
+        </div>
+      </details>
+
+      <details class="gov-accordion" id="template-manager-details" style="display: none;">
+        <summary class="gov-accordion-summary">Template Editor &amp; Native-Speaker Review Status (Superadmin — tap to open)</summary>
+        <div class="gov-accordion-body">
+          <div class="form-row-two">
+            <div class="form-row">
+              <label for="tpl-edit-review" class="form-label">Review Status</label>
+              <select id="tpl-edit-review" class="form-control">
+                <option value="draft">Draft (needs native-speaker review)</option>
+                <option value="native_reviewed">Native-speaker reviewed</option>
+              </select>
+            </div>
+            <div class="form-row" style="display:flex;align-items:flex-end;">
+              <button type="button" class="btn-gov-primary btn-gov-sm" id="btn-save-template">Save template version</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label for="tpl-edit-text" class="form-label">Edit selected level/language template ({village}, {river}, {window}, {emergency})</label>
+            <textarea id="tpl-edit-text" class="form-control" rows="2"></textarea>
+            <div id="tpl-edit-status" class="field-help" aria-live="polite"></div>
           </div>
         </div>
       </details>
@@ -446,7 +494,25 @@
       </details>
     </section>
 
-    <!-- 3. ACCURACY, MODEL CARD & ABOUT SCREEN (All Technical Depth Tucked in Dropdowns) -->
+    <!-- 3. LEARN & INFORMATION HUB SCREEN (Phase 3: Plain-Language Guides with Sources) -->
+    <section id="learn-screen" class="screen-section">
+      <div class="gov-panel" style="margin-bottom: 16px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+          <div>
+            <h2 class="gov-panel-heading" style="margin-bottom:4px;" data-i18n="learnHeading">Flood Knowledge &amp; Official Sources</h2>
+            <p class="field-help" style="margin:0;">Plain-language guides based on IMD, CWC, and NDMA public guidance. Every card lists its source and verification date.</p>
+          </div>
+          <button type="button" class="btn-gov-outline btn-gov-sm" id="btn-print-learn">Print Hub Guides</button>
+        </div>
+        <div class="form-row" style="margin-bottom:0;">
+          <label for="learn-search-input" class="form-label">Search topics (e.g. DVC, Kosi, cumec, NDMA, 112, shelter)</label>
+          <input type="search" id="learn-search-input" class="form-control" placeholder="Type to filter guides...">
+        </div>
+      </div>
+      <div id="learn-cards-container"></div>
+    </section>
+
+    <!-- 4. ACCURACY, MODEL CARD & ABOUT SCREEN (All Technical Depth Tucked in Dropdowns) -->
     <section id="info-screen" class="screen-section">
       <div class="gov-panel" style="margin-bottom: 16px;">
         <h2 class="gov-panel-heading" data-i18n="aboutHeading">About JalSanket</h2>
@@ -468,10 +534,10 @@
       </details>
 
       <details class="gov-accordion" id="metrics-matrix-details">
-        <summary class="gov-accordion-summary" data-i18n="metricsMatrixSummary">Technical accuracy report: 2021–2025 backtest scores (tap to view)</summary>
+        <summary class="gov-accordion-summary" data-i18n="metricsMatrixSummary">Technical accuracy report: 2010–2026 Walk-Forward scores (tap to view)</summary>
         <div class="gov-accordion-body">
           <p class="field-help" style="margin-bottom: 10px;" data-i18n="modelTruthSummary">
-            Backtests compare against GloFAS reanalysis (2021-2025) using pre-test thresholds (1984-2020) and non-crossing [p10, p90] bounds.
+            Walk-Forward evaluation (2010–2026) against GloFAS reanalysis using per-fold causal thresholds (1997+) and non-crossing [p10, p90] bounds.
           </p>
           <div class="table-scroll">
             <table class="data-table gov-table" id="metrics-table">
@@ -550,7 +616,7 @@
 
       <div id="auth-step-email" class="form-row">
         <label for="auth-email-input" class="form-label" data-i18n="authEmailLabel">Operator email</label>
-        <input type="email" id="auth-email-input" class="form-control" placeholder="admin@jalsanket.local" value="admin@jalsanket.local">
+        <input type="email" id="auth-email-input" class="form-control" placeholder="operator@example.org" autocomplete="email">
         <button type="button" class="btn-gov-primary" id="btn-request-otp" style="margin-top: 8px;" data-i18n="btnRequestOtp">Send 6-digit code</button>
       </div>
 
@@ -612,6 +678,7 @@
   </footer>
 
   <!-- Frontend Logic -->
-  <script src="/static/js/app.js?v=ux4g5"></script>
+  <script src="/static/js/learn_data.js?v=v2" defer></script>
+  <script src="/static/js/app.js?v=v2" defer></script>
 </body>
 </html>

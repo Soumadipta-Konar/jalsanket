@@ -4,12 +4,11 @@ Abstract Base Class for Alert Delivery Providers.
 
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional
-from datetime import datetime, timezone
 
 
 class AlertProvider(ABC):
     """Base interface for all alert providers (SMS/voice)."""
-    
+
     @abstractmethod
     def send_alert(
         self,

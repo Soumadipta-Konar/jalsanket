@@ -1,6 +1,6 @@
 """
-Mock Alert Provider & Persistent Audit Logger.
-Writes simulated (and recorded external) alert deliveries to an audit log.
+Mock Alert Provider & Persistent SQLite Audit Logger.
+Writes simulated (and recorded external) alert deliveries to SQLite alerts_log table.
 Default provider for demonstrations and offline testing.
 """
 
@@ -9,7 +9,9 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
+
+from app.db import Database
 from app.providers.base import AlertProvider
 
 logger = logging.getLogger("jalsanket.providers.mock")
@@ -23,34 +25,106 @@ def mask_phone(recipient: str) -> str:
 
 
 class MockProvider(AlertProvider):
-    """Simulated provider that persists sent alerts to an audit log."""
+    """Simulated provider that persists sent alerts to SQLite (with test-path isolation)."""
 
-    def __init__(self, log_path: str = "data/alerts_log.json"):
+    _DEFAULT_LOG_PATH = Path("data/alerts_log.json")
+
+    def __init__(self, log_path: str = "data/alerts_log.json", db: Optional[Database] = None):
         self.log_path = Path(log_path)
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = db
+        self._db_by_path: Dict[str, Database] = {}
         self._memory_log: List[Dict[str, Any]] = []
-        self._load_log()
+        if db is None and self.log_path == self._DEFAULT_LOG_PATH:
+            default_db = Database()
+            default_db.migrate_legacy_json(alerts_json=self.log_path)
+            self._db = default_db
 
-    def _load_log(self) -> None:
-        if self.log_path.exists():
-            try:
-                with open(self.log_path, "r", encoding="utf-8") as f:
-                    self._memory_log = json.load(f)
-            except Exception as e:
-                logger.warning(f"Could not load alert log from {self.log_path}: {e}")
-                self._memory_log = []
+    def _active_db(self) -> Database:
+        if self.log_path != self._DEFAULT_LOG_PATH:
+            key = str(self.log_path.resolve())
+            if key not in self._db_by_path:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                self._db_by_path[key] = Database(self.log_path.with_suffix(".db"))
+            return self._db_by_path[key]
+        if self._db is None:
+            self._db = Database()
+        return self._db
 
-    def _save_log(self) -> None:
-        try:
-            with open(self.log_path, "w", encoding="utf-8") as f:
-                json.dump(self._memory_log, f, indent=2, ensure_ascii=False)
-        except Exception as e:
-            logger.error(f"Failed to persist alert log: {e}")
+    def get_status(self) -> Dict[str, Any]:
+        """Return readiness metadata for GET /api/providers/status."""
+        return {
+            "provider": "mock",
+            "ready": True,
+            "mode": "simulated",
+            "dry_run_supported": True,
+        }
 
     def record_delivery(self, record: Dict[str, Any]) -> None:
-        """Append any provider delivery record to the persistent audit log."""
+        """Append any provider delivery record to the persistent SQLite audit log."""
         self._memory_log.insert(0, record)
-        self._save_log()
+        db = self._active_db()
+        meta = record.get("metadata") or {}
+        with db.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO alerts_log
+                (message_id, provider, timestamp, recipient, village, station_id, level,
+                 language, message, char_count, segments, encoding, status, dry_run,
+                 dispatched_by, delivery_status, external_sid, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.get("message_id"),
+                    record.get("provider", "MockProvider (Simulated)"),
+                    record.get("timestamp", datetime.now(timezone.utc).isoformat()),
+                    record.get("recipient", ""),
+                    record.get("village", ""),
+                    record.get("station_id", ""),
+                    record.get("level", ""),
+                    record.get("language", "en"),
+                    record.get("message", ""),
+                    int(record.get("char_count", 0)),
+                    int(record.get("segments", 1)),
+                    record.get("encoding", "UCS-2"),
+                    record.get("status", "DELIVERED_SIMULATED"),
+                    1 if record.get("dry_run") else 0,
+                    meta.get("dispatched_by"),
+                    record.get("delivery_status", record.get("status", "DELIVERED_SIMULATED")),
+                    record.get("sid") or record.get("external_sid"),
+                    json.dumps(meta, ensure_ascii=False),
+                ),
+            )
+
+    def update_delivery_status(self, message_or_sid: str, delivery_status: str) -> bool:
+        """Update delivery callback status from Twilio / MSG91 webhooks."""
+        db = self._active_db()
+        with db.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE alerts_log
+                SET delivery_status = ?
+                WHERE message_id = ? OR external_sid = ?
+                """,
+                (delivery_status.strip().upper(), message_or_sid, message_or_sid),
+            )
+            return cur.rowcount > 0
+
+    def count_sends_today(self, exclude_dry_run: bool = True) -> int:
+        """Count non-dry-run alert dispatches recorded on current UTC date for daily cap."""
+        today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        db = self._active_db()
+        with db.connect() as conn:
+            if exclude_dry_run:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM alerts_log WHERE timestamp LIKE ? AND dry_run = 0",
+                    (f"{today_prefix}%",),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM alerts_log WHERE timestamp LIKE ?",
+                    (f"{today_prefix}%",),
+                ).fetchone()
+            return int(row[0]) if row else 0
 
     def send_alert(
         self,
@@ -60,18 +134,20 @@ class MockProvider(AlertProvider):
         station_id: str,
         level: str,
         village: str,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
+        dry_run: bool = False,
     ) -> Dict[str, Any]:
-        msg_id = f"MOCK-{uuid.uuid4().hex[:8].upper()}"
+        msg_id = f"{'DRYRUN' if dry_run else 'MOCK'}-{uuid.uuid4().hex[:8].upper()}"
         ts = datetime.now(timezone.utc).isoformat()
 
         from app.services.alert_service import compute_sms_segments
         segment_info = compute_sms_segments(message)
+        status_str = "DRY_RUN_VALIDATED" if dry_run else "DELIVERED_SIMULATED"
 
         record = {
             "success": True,
             "message_id": msg_id,
-            "provider": "MockProvider (Simulated)",
+            "provider": "MockProvider (Dry Run)" if dry_run else "MockProvider (Simulated)",
             "timestamp": ts,
             "recipient": recipient,
             "village": village,
@@ -82,21 +158,51 @@ class MockProvider(AlertProvider):
             "char_count": segment_info["char_count"],
             "segments": segment_info["segments"],
             "encoding": segment_info["encoding"],
-            "status": "DELIVERED_SIMULATED",
-            "metadata": metadata or {}
+            "status": status_str,
+            "delivery_status": status_str,
+            "dry_run": dry_run,
+            "metadata": metadata or {},
         }
 
         self.record_delivery(record)
-        logger.info(f"Simulated alert delivered [{msg_id}] to {recipient} ({village})")
+        logger.info("Simulated alert [%s] (%s) for %s", msg_id, status_str, village)
         return record
 
     def get_logs(self, limit: int = 50, mask_recipients: bool = False) -> List[Dict[str, Any]]:
-        slice_logs = self._memory_log[:limit]
-        if not mask_recipients:
-            return slice_logs
-        masked = []
-        for entry in slice_logs:
-            copy_entry = dict(entry)
-            copy_entry["recipient"] = mask_phone(str(entry.get("recipient", "")))
-            masked.append(copy_entry)
-        return masked
+        db = self._active_db()
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM alerts_log ORDER BY timestamp DESC, id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+
+        results: List[Dict[str, Any]] = []
+        for r in rows:
+            try:
+                meta = json.loads(r["metadata_json"] or "{}")
+            except Exception:
+                meta = {}
+            rec = r["recipient"]
+            entry = {
+                "success": True,
+                "message_id": r["message_id"],
+                "provider": r["provider"],
+                "timestamp": r["timestamp"],
+                "recipient": mask_phone(rec) if mask_recipients else rec,
+                "village": r["village"],
+                "station_id": r["station_id"],
+                "level": r["level"],
+                "language": r["language"],
+                "message": r["message"],
+                "char_count": r["char_count"],
+                "segments": r["segments"],
+                "encoding": r["encoding"],
+                "status": r["status"],
+                "delivery_status": r["delivery_status"],
+                "external_sid": r["external_sid"],
+                "dry_run": bool(r["dry_run"]),
+                "dispatched_by": r["dispatched_by"],
+                "metadata": meta,
+            }
+            results.append(entry)
+        return results

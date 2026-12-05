@@ -1,25 +1,27 @@
 """
-JalSanket FastAPI Application.
-Serves high-precision hydrological flood forecasts, replay hindcasts,
-email-whitelisted operator authentication, real/simulated SMS dispatch,
-and control-room web application.
+JalSanket FastAPI Application (v2)
+Combines public hydrological forecasting endpoints, SQLite persistence,
+two-role email-whitelisted OTP RBAC (admin / superadmin), rate limiting,
+CSRF & security headers, and safer multi-channel SMS alert dispatch.
 """
 
 import json
 import logging
 import os
+import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from dotenv import load_dotenv
+import pandas as pd
+import sklearn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-# Load .env before initializing services so env vars are visible everywhere
-load_dotenv()
-
+from app.db import Database
 from app.providers.mock_provider import MockProvider
 from app.providers.msg91_provider import MSG91Provider
 from app.providers.twilio_provider import TwilioProvider
@@ -31,45 +33,146 @@ from app.schemas import (
     AuthOTPVerifyRequest,
     HealthResponse,
     SubscriberCreateRequest,
+    SubscriberImportRequest,
+    SubscriberOptOutRequest,
+    TemplateUpdateRequest,
+    ThresholdUpdateRequest,
+    WebhookSMSStatusRequest,
 )
 from app.services.alert_service import AlertService
-from app.services.auth_service import AuthService, SESSION_TTL_SECONDS
+from app.services.auth_service import AuthService, RateLimitError, SESSION_TTL_SECONDS
 from app.services.forecast_service import ForecastService
 from app.services.open_meteo_client import OpenMeteoClient
 from app.services.snapshot_service import SnapshotService
 from app.services.station_service import StationService
 from app.services.subscriber_service import SubscriberService
+from ml.config import (
+    DAILY_SMS_CAP,
+    DATA_END_DATE,
+    DATA_START_DATE,
+    DEFAULT_REPLAY_DATE,
+    EVALUATION_WINDOW_LABEL,
+    LOYO_BUFFER_DAYS,
+    MAX_FORECAST_AGE_HOURS,
+    REPLAY_MIN_DATE,
+    WALK_FORWARD_YEARS,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("jalsanket.api")
 
 app = FastAPI(
-    title="JalSanket Flood Early Warning System",
-    description="Operational ML and Hydrological Flood Alert Prototype for West Bengal & Bihar",
-    version="1.1.0",
+    title="JalSanket Flood Early Warning API",
+    description=(
+        "Community-first 1-3 day river flood forecast and multilingual SMS alert prototype "
+        "powered by GloFAS v4 & ERA5 via Open-Meteo. Not an official government warning."
+    ),
+    version="2.0.0",
 )
+
+_default_origins = ",".join([
+    "https://jalsanket.vercel.app",
+    "https://jalsanket.onrender.com",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+])
+_allowed_origins = [
+    o.strip() for o in os.getenv("ALLOW_ORIGINS", _default_origins).split(",") if o.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
 )
 
-# Initialize Services
-station_service = StationService()
+# Shared DB & Services
+db = Database()
+station_service = StationService(db=db)
 open_meteo_client = OpenMeteoClient()
 forecast_service = ForecastService(station_service=station_service, client=open_meteo_client)
-alert_service = AlertService()
+alert_service = AlertService(db=db)
 auth_service = AuthService()
 subscriber_service = SubscriberService()
 snapshot_service = SnapshotService()
 
-# Alert Providers
 mock_provider = MockProvider()
 twilio_provider = TwilioProvider()
 msg91_provider = MSG91Provider()
+
+_STATIC_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net; "
+    "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self';"
+)
+
+
+@app.middleware("http")
+async def security_and_observability_middleware(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    start = time.perf_counter()
+
+    # Enforce CSRF double-submit when cookie auth is used on authenticated state-changing routes
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        cookie_token = request.cookies.get("jalsanket_session")
+        auth_header = request.headers.get("Authorization", "")
+        csrf_exempt = request.url.path in (
+            "/api/auth/request-otp",
+            "/api/auth/verify-otp",
+            "/api/auth/logout",
+            "/api/alerts/preview",
+            "/api/webhooks/sms",
+        )
+        if cookie_token and not auth_header.lower().startswith("bearer ") and not csrf_exempt:
+            csrf_cookie = request.cookies.get("jalsanket_csrf", "")
+            csrf_header = request.headers.get("X-CSRF-Token", "")
+            if not csrf_cookie or not csrf_header or csrf_cookie != csrf_header:
+                return PlainTextResponse(
+                    json.dumps({"detail": "CSRF validation failed."}),
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    media_type="application/json",
+                )
+
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 1)
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+    response.headers["Content-Security-Policy"] = _STATIC_CSP
+
+    if not request.url.path.startswith("/static/"):
+        logger.info(
+            json.dumps({
+                "event": "http_request",
+                "req_id": req_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "ms": elapsed_ms,
+            })
+        )
+    return response
+
+
+def _is_https_request(request: Request) -> bool:
+    proto = request.headers.get("X-Forwarded-Proto", "").lower()
+    return request.url.scheme == "https" or proto == "https"
+
+
+def _client_ip(request: Request) -> str:
+    xff = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    if xff:
+        return xff
+    return request.client.host if request.client else "unknown"
 
 
 def _extract_token(request: Request) -> Optional[str]:
@@ -88,7 +191,7 @@ def get_current_user(request: Request) -> Dict[str, Any]:
 
 
 def require_admin(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    if not user.get("authenticated") or user.get("role") != "admin":
+    if not user.get("authenticated") or user.get("role") not in ("admin", "superadmin"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Operator authentication required. Sign in with a whitelisted email.",
@@ -96,8 +199,23 @@ def require_admin(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str,
     return user
 
 
+def require_superadmin(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    if not user.get("authenticated") or user.get("role") not in ("admin", "superadmin"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Operator authentication required. Sign in with a whitelisted email.",
+        )
+    if user.get("role") != "superadmin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmin role required for sending alerts, managing recipients, or editing thresholds.",
+        )
+    return user
+
+
 def _resolve_provider(provider_override: Optional[str]):
-    provider_name = (provider_override or os.getenv("ALERT_PROVIDER", "mock")).strip().lower()
+    raw_name = provider_override or os.getenv("ALERT_PROVIDER") or "mock"
+    provider_name = raw_name.strip().lower()
     if provider_name == "twilio":
         return "twilio", twilio_provider
     if provider_name == "msg91":
@@ -105,8 +223,35 @@ def _resolve_provider(provider_override: Optional[str]):
     return "mock", mock_provider
 
 
+def _check_dispatch_safety(station_id: str, dry_run: bool) -> None:
+    """Enforce daily send cap and stale-forecast safety guard for non-dry sends."""
+    if dry_run:
+        return
+
+    cap = int(os.getenv("DAILY_SMS_CAP", str(DAILY_SMS_CAP)))
+    sent_today = mock_provider.count_sends_today(exclude_dry_run=True)
+    if sent_today >= cap:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Daily alert send cap ({cap}) reached. Use dry-run mode for testing.",
+        )
+
+    st = station_service.get_station(station_id)
+    if st:
+        cache_key = f"flood_{st['snapped_lat']:.3f}_{st['snapped_lon']:.3f}_30_7"
+        entry = open_meteo_client._cache.get(cache_key)
+        if entry and not entry.get("is_seeded"):
+            age_hours = (time.time() - float(entry.get("timestamp", time.time()))) / 3600.0
+            max_age = float(os.getenv("MAX_FORECAST_AGE_HOURS", str(MAX_FORECAST_AGE_HOURS)))
+            if age_hours > max_age:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cached forecast for {station_id} is stale ({age_hours:.1f}h old > {max_age:.0f}h limit). Refresh data first or use dry_run=true.",
+                )
+
+
 # ==============================================================================
-# HEALTH & PUBLIC HYDROLOGICAL ENDPOINTS
+# HEALTH, CONFIG & STATUS ENDPOINTS
 # ==============================================================================
 @app.get("/healthz", response_model=HealthResponse)
 def health_check():
@@ -115,9 +260,77 @@ def health_check():
     return {
         "status": "healthy",
         "service": "JalSanket Early Warning API",
-        "version": "1.1.0",
+        "version": "2.0.0",
         "stations_loaded": len(stations),
         "models_ready": models_ready,
+    }
+
+
+@app.get("/api/config")
+def get_system_config():
+    max_replay = str(pd.Timestamp(DATA_END_DATE) - pd.Timedelta(days=3))[:10]
+    return {
+        "data_start_date": DATA_START_DATE,
+        "data_end_date": DATA_END_DATE,
+        "replay_min_date": REPLAY_MIN_DATE,
+        "replay_max_date": max_replay,
+        "default_replay_date": DEFAULT_REPLAY_DATE,
+        "evaluation_window_label": EVALUATION_WINDOW_LABEL,
+        "walk_forward_years": WALK_FORWARD_YEARS,
+        "loyo_buffer_days": LOYO_BUFFER_DAYS,
+        "max_forecast_age_hours": MAX_FORECAST_AGE_HOURS,
+        "daily_sms_cap": DAILY_SMS_CAP,
+        "sklearn_version": sklearn.__version__,
+    }
+
+
+@app.get("/api/status")
+def get_operational_status():
+    stations = station_service.list_stations()
+    per_station: Dict[str, Any] = {}
+    now_ts = time.time()
+    for st in stations:
+        st_id = st["id"]
+        cache_key = f"flood_{st['snapped_lat']:.3f}_{st['snapped_lon']:.3f}_30_7"
+        entry = open_meteo_client._cache.get(cache_key)
+        age_hours = None
+        is_stale = False
+        is_seeded = True
+        data_as_of = None
+        if entry:
+            age_hours = round((now_ts - float(entry.get("timestamp", now_ts))) / 3600.0, 2)
+            is_seeded = bool(entry.get("is_seeded"))
+            is_stale = (not is_seeded) and (age_hours > MAX_FORECAST_AGE_HOURS)
+            times = entry.get("data", {}).get("daily", {}).get("time", [])
+            data_as_of = entry.get("archive_end_date") if is_seeded else (times[-8] if len(times) > 8 else (times[-1] if times else None))
+
+        per_station[st_id] = {
+            "station_name": st["name"],
+            "river": st["river"],
+            "model_loaded": Path(f"models/{st_id}_models.joblib").exists(),
+            "is_seeded_archive": is_seeded,
+            "is_stale": is_stale,
+            "cache_age_hours": age_hours,
+            "data_as_of": data_as_of,
+            "last_snapshot_utc": snapshot_service.get_latest_snapshot_time(st_id),
+        }
+
+    ages = [v["cache_age_hours"] for v in per_station.values() if v["cache_age_hours"] is not None]
+    dates = [v["data_as_of"] for v in per_station.values() if v["data_as_of"]]
+    return {
+        "status": "healthy" if db.health_check() else "degraded",
+        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "db_ok": db.health_check(),
+        "schema_version": db.get_schema_version(),
+        "models_ready": all(v["model_loaded"] for v in per_station.values()),
+        "sklearn_version": sklearn.__version__,
+        "data_end_date": DATA_END_DATE,
+        "data_fresh": not any(v["is_stale"] for v in per_station.values()),
+        "forecast_age_hours": max(ages) if ages else None,
+        "latest_snapshot_date": max(dates) if dates else DATA_END_DATE,
+        "daily_sms_sent_today": mock_provider.count_sends_today(exclude_dry_run=True),
+        "daily_sms_cap": int(os.getenv("DAILY_SMS_CAP", str(DAILY_SMS_CAP))),
+        "stations": per_station,
     }
 
 
@@ -134,63 +347,80 @@ def get_stations():
 
 @app.get("/api/station/{station_id}/live")
 def get_station_live(station_id: str):
+    if not station_service.get_station(station_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown station ID: {station_id}")
     try:
         res = forecast_service.get_live_forecast(station_id)
-        if res.get("is_live_data"):
+        try:
             snapshot_service.record_snapshot(res)
+        except Exception as snap_exc:
+            logger.warning("Failed to record snapshot for %s: %s", station_id, snap_exc)
         return res
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
-        logger.error(f"Live forecast failed for {station_id}: {e}")
+    except RuntimeError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    except Exception as e:
+        logger.error("Error generating live forecast for %s: %s", station_id, e)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @app.get("/api/forecasts/snapshots")
 def get_forecast_snapshots(
-    station_id: Optional[str] = Query(None, description="Optional station ID filter"),
-    limit: int = Query(30, ge=1, le=200),
+    station_id: Optional[str] = Query(None, description="Optional filter by station ID"),
+    limit: int = Query(40, ge=1, le=200),
 ):
-    items = snapshot_service.list_snapshots(station_id=station_id, limit=limit)
+    snaps = snapshot_service.list_snapshots(station_id=station_id, limit=limit)
     return {
-        "count": len(items),
-        "note": "Prospective daily snapshots logging JalSanket vs GloFAS operational forecasts for future verification.",
-        "snapshots": items,
+        "count": len(snaps),
+        "note": "Daily prospective log comparing JalSanket ML vs GloFAS operational forecasts.",
+        "snapshots": snaps,
     }
 
 
 @app.get("/api/station/{station_id}/replay")
 def get_station_replay(
     station_id: str,
-    asof: str = Query(..., description="As-of date (YYYY-MM-DD) between 2021-01-01 and 2025-12-25"),
+    asof: str = Query(DEFAULT_REPLAY_DATE, description="As-of date YYYY-MM-DD"),
 ):
+    if not station_service.get_station(station_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown station ID: {station_id}")
     try:
         return forecast_service.get_replay_forecast(station_id, asof)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        logger.error(f"Replay forecast failed for {station_id} on {asof}: {e}")
+        logger.error("Error generating replay for %s: %s", station_id, e)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @app.get("/api/metrics")
 def get_metrics():
-    metrics_path = Path("models/model_metrics.json")
-    if not metrics_path.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="model_metrics.json not yet generated")
-    with open(metrics_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    metrics = forecast_service._get_metrics()
+    if not metrics:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation metrics not found.")
+    return metrics
+
+
+@app.get("/api/metrics/summary")
+def get_metrics_summary():
+    path = Path("models/model_metrics.json")
+    if not path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation metrics not found.")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    meta = data.get("_meta")
+    if not meta:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation summary metadata not found.")
+    return meta
 
 
 # ==============================================================================
-# OPERATOR AUTHENTICATION (Email Whitelist + OTP)
+# OPERATOR AUTHENTICATION (Two-role Email Whitelist + Rate-Limited OTP)
 # ==============================================================================
 @app.post("/api/auth/request-otp")
-def auth_request_otp(req: AuthOTPRequest):
+def auth_request_otp(req: AuthOTPRequest, request: Request):
     try:
-        return auth_service.request_otp(req.email)
+        return auth_service.request_otp(req.email, client_ip=_client_ip(request))
+    except RateLimitError as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except Exception as e:
@@ -198,17 +428,29 @@ def auth_request_otp(req: AuthOTPRequest):
 
 
 @app.post("/api/auth/verify-otp")
-def auth_verify_otp(req: AuthOTPVerifyRequest, response: Response):
+def auth_verify_otp(req: AuthOTPVerifyRequest, request: Request, response: Response):
     try:
-        res = auth_service.verify_otp(req.email, req.otp)
+        res = auth_service.verify_otp(req.email, req.otp, client_ip=_client_ip(request))
+        is_https = _is_https_request(request)
         response.set_cookie(
             key="jalsanket_session",
             value=res["token"],
             httponly=True,
             samesite="lax",
+            secure=is_https,
+            max_age=SESSION_TTL_SECONDS,
+        )
+        response.set_cookie(
+            key="jalsanket_csrf",
+            value=res["csrf_token"],
+            httponly=False,
+            samesite="lax",
+            secure=is_https,
             max_age=SESSION_TTL_SECONDS,
         )
         return res
+    except RateLimitError as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
@@ -223,18 +465,21 @@ def auth_me(user: Dict[str, Any] = Depends(get_current_user)):
 @app.post("/api/auth/logout")
 def auth_logout(response: Response):
     response.delete_cookie("jalsanket_session")
+    response.delete_cookie("jalsanket_csrf")
     return {"authenticated": False, "role": "public"}
 
 
 # ==============================================================================
-# ALERTS, SMS PROVIDERS & ADMIN BROADCASTS
+# ALERTS, TEMPLATES, SUBSCRIBERS & SUPERADMIN CONTROLS
 # ==============================================================================
 @app.get("/api/providers/status")
 def get_providers_status():
     return {
         "default_provider": os.getenv("ALERT_PROVIDER", "mock").lower(),
+        "daily_sms_sent_today": mock_provider.count_sends_today(exclude_dry_run=True),
+        "daily_sms_cap": int(os.getenv("DAILY_SMS_CAP", str(DAILY_SMS_CAP))),
         "providers": {
-            "mock": {"provider": "mock", "enabled": True, "configured": True, "ready": True},
+            "mock": mock_provider.get_status(),
             "twilio": twilio_provider.get_status(),
             "msg91": msg91_provider.get_status(),
         },
@@ -256,8 +501,17 @@ def preview_alert(req: AlertPreviewRequest):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
+@app.post("/api/alerts/compose")
+def compose_alert_admin(req: AlertPreviewRequest, admin: Dict[str, Any] = Depends(require_admin)):
+    res = preview_alert(req)
+    res["composed_by"] = admin["email"]
+    res["role"] = admin["role"]
+    return res
+
+
 @app.post("/api/alerts/send")
-def send_alert(req: AlertSendRequest, admin: Dict[str, Any] = Depends(require_admin)):
+def send_alert(req: AlertSendRequest, superadmin: Dict[str, Any] = Depends(require_superadmin)):
+    _check_dispatch_safety(req.station_id, dry_run=req.dry_run)
     try:
         rendered = alert_service.render(
             level=req.level,
@@ -267,6 +521,20 @@ def send_alert(req: AlertSendRequest, admin: Dict[str, Any] = Depends(require_ad
             window=req.window or "24-48 hrs",
             emergency="112",
         )
+        if req.dry_run:
+            return mock_provider.send_alert(
+                recipient=req.recipient,
+                message=rendered["rendered_text"],
+                language=req.language,
+                station_id=req.station_id,
+                level=req.level,
+                village=req.village,
+                dry_run=True,
+                metadata={
+                    "segment_info": rendered["segment_info"],
+                    "dispatched_by": superadmin["email"],
+                },
+            )
 
         provider_key, provider = _resolve_provider(req.provider)
         delivery_res = provider.send_alert(
@@ -279,14 +547,16 @@ def send_alert(req: AlertSendRequest, admin: Dict[str, Any] = Depends(require_ad
             metadata={
                 "segment_info": rendered["segment_info"],
                 "voice": rendered["voice"],
-                "dispatched_by": admin["email"],
+                "dispatched_by": superadmin["email"],
             },
         )
         if provider_key != "mock" and delivery_res.get("success"):
             mock_provider.record_delivery(delivery_res)
         return delivery_res
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Failed to send alert: {e}")
+        logger.error("Failed to send alert: %s", e)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
@@ -295,8 +565,8 @@ def get_alerts_log(
     limit: int = Query(50, ge=1, le=200),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    is_admin = user.get("authenticated") and user.get("role") == "admin"
-    logs = mock_provider.get_logs(limit=limit, mask_recipients=not is_admin)
+    is_op = user.get("authenticated") and user.get("role") in ("admin", "superadmin")
+    logs = mock_provider.get_logs(limit=limit, mask_recipients=not is_op)
     return {
         "count": len(logs),
         "limit": limit,
@@ -305,19 +575,129 @@ def get_alerts_log(
     }
 
 
+@app.get("/api/alerts/verification")
+def get_alert_verification(limit: int = Query(30, ge=1, le=100)):
+    """Join sent/simulated alert logs with actual GloFAS discharge over next 3 days where available."""
+    logs = mock_provider.get_logs(limit=limit, mask_recipients=True)
+    raw_cache: Dict[str, pd.DataFrame] = {}
+    verified: List[Dict[str, Any]] = []
+    for log in logs:
+        st_id = log.get("station_id", "")
+        ts_str = str(log.get("timestamp", ""))[:10]
+        outcome: Dict[str, Any] = {"observed_max_3d_m3s": None, "exceeded_watch": None}
+        csv_path = Path(f"data/raw/{st_id}_merged.csv")
+        if csv_path.exists() and ts_str:
+            if st_id not in raw_cache:
+                d = pd.read_csv(csv_path)
+                d["date"] = pd.to_datetime(d["date"])
+                raw_cache[st_id] = d
+            d = raw_cache[st_id]
+            try:
+                t0 = pd.Timestamp(ts_str)
+                win = d[(d["date"] >= t0) & (d["date"] <= t0 + pd.Timedelta(days=3))]
+                if not win.empty:
+                    obs_max = round(float(win["river_discharge"].max()), 2)
+                    st = station_service.get_station(st_id)
+                    watch_th = float(st["thresholds"]["watch"]) if st else None
+                    outcome = {
+                        "observed_max_3d_m3s": obs_max,
+                        "exceeded_watch": (obs_max >= watch_th) if watch_th else None,
+                    }
+            except Exception:
+                pass
+        verified.append({**log, **outcome})
+    return {"count": len(verified), "records": verified}
+
+
+@app.post("/api/webhooks/sms")
+async def sms_delivery_webhook(request: Request):
+    """Receive SMS delivery status callbacks from Twilio/MSG91 (JSON or form-encoded)."""
+    from urllib.parse import parse_qs
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    message_id = ""
+    delivery_status = ""
+    if "application/json" in content_type:
+        body = await request.json()
+        parsed = WebhookSMSStatusRequest(**body)
+        message_id = parsed.message_id
+        delivery_status = parsed.status
+    else:
+        raw_body = (await request.body()).decode("utf-8", errors="ignore")
+        form_map = parse_qs(raw_body)
+        message_id = str((form_map.get("MessageSid") or form_map.get("message_id") or form_map.get("requestId") or [""])[0])
+        delivery_status = str((form_map.get("MessageStatus") or form_map.get("SmsStatus") or form_map.get("status") or [""])[0])
+    if not message_id or not delivery_status:
+        raise HTTPException(status_code=400, detail="Missing message_id/MessageSid or status/MessageStatus")
+    updated = mock_provider.update_delivery_status(message_id, delivery_status)
+    return {"updated": updated, "message_id": message_id, "delivery_status": delivery_status.upper()}
+
+
+@app.get("/api/templates")
+def list_alert_templates(_user: Dict[str, Any] = Depends(get_current_user)):
+    return {"templates": alert_service.list_templates()}
+
+
+@app.put("/api/templates")
+def update_alert_template(
+    req: TemplateUpdateRequest,
+    superadmin: Dict[str, Any] = Depends(require_superadmin),
+):
+    try:
+        return alert_service.update_template(
+            level=req.level,
+            language=req.language,
+            text=req.text,
+            review_status=req.review_status,
+            edited_by=superadmin["email"],
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@app.get("/api/templates/{level}/{language}/history")
+def get_alert_template_history(
+    level: str, language: str, _admin: Dict[str, Any] = Depends(require_admin)
+):
+    return {"history": alert_service.get_template_history(level, language)}
+
+
+@app.put("/api/stations/{station_id}/thresholds")
+def update_station_thresholds(
+    station_id: str,
+    req: ThresholdUpdateRequest,
+    superadmin: Dict[str, Any] = Depends(require_superadmin),
+):
+    try:
+        updated = station_service.set_threshold_override(
+            station_id=station_id,
+            watch=req.watch,
+            warning=req.warning,
+            danger=req.danger,
+            rising_fast_24h=req.rising_fast_24h,
+            updated_by=superadmin["email"],
+            note=req.note,
+        )
+        return updated
+    except KeyError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
 @app.get("/api/subscribers")
-def list_subscribers(_admin: Dict[str, Any] = Depends(require_admin)):
+def list_subscribers(_super: Dict[str, Any] = Depends(require_superadmin)):
     subs = subscriber_service.list_subscribers()
     return {"count": len(subs), "subscribers": subs}
 
 
 @app.post("/api/subscribers")
-def add_subscriber(req: SubscriberCreateRequest, _admin: Dict[str, Any] = Depends(require_admin)):
+def add_subscriber(req: SubscriberCreateRequest, _super: Dict[str, Any] = Depends(require_superadmin)):
     station = station_service.get_station(req.station_id)
     if not station:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown station: {req.station_id}")
     try:
-        created = subscriber_service.add_subscriber(
+        return subscriber_service.add_subscriber(
             name=req.name,
             phone=req.phone,
             station_id=req.station_id,
@@ -325,13 +705,43 @@ def add_subscriber(req: SubscriberCreateRequest, _admin: Dict[str, Any] = Depend
             language=req.language,
             role_title=req.role_title or "Test Phone / Field Officer",
         )
-        return created
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
+@app.post("/api/subscribers/import")
+def import_subscribers_csv(
+    req: SubscriberImportRequest,
+    _super: Dict[str, Any] = Depends(require_superadmin),
+):
+    valid_ids = {s["id"] for s in station_service.list_stations()}
+    return subscriber_service.import_csv(req.csv_text, valid_stations=valid_ids)
+
+
+@app.get("/api/subscribers/export")
+def export_subscribers_csv(_super: Dict[str, Any] = Depends(require_superadmin)):
+    csv_data = subscriber_service.export_csv()
+    return PlainTextResponse(
+        content=csv_data,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=jalsanket_subscribers.csv"},
+    )
+
+
+@app.patch("/api/subscribers/{sub_id}/opt-out")
+def set_subscriber_opt_out(
+    sub_id: str,
+    req: SubscriberOptOutRequest,
+    _super: Dict[str, Any] = Depends(require_superadmin),
+):
+    res = subscriber_service.set_opt_out(sub_id, opted_out=req.opted_out)
+    if not res:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Subscriber {sub_id} not found")
+    return res
+
+
 @app.delete("/api/subscribers/{sub_id}")
-def remove_subscriber(sub_id: str, _admin: Dict[str, Any] = Depends(require_admin)):
+def remove_subscriber(sub_id: str, _super: Dict[str, Any] = Depends(require_superadmin)):
     deleted = subscriber_service.delete_subscriber(sub_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Subscriber {sub_id} not found")
@@ -339,16 +749,25 @@ def remove_subscriber(sub_id: str, _admin: Dict[str, Any] = Depends(require_admi
 
 
 @app.post("/api/alerts/broadcast")
-def broadcast_station_alerts(req: AlertBroadcastRequest, admin: Dict[str, Any] = Depends(require_admin)):
+def broadcast_station_alerts(
+    req: AlertBroadcastRequest,
+    superadmin: Dict[str, Any] = Depends(require_superadmin),
+):
     station = station_service.get_station(req.station_id)
     if not station:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown station: {req.station_id}")
 
-    subs = [s for s in subscriber_service.list_subscribers() if s.get("station_id") == req.station_id]
+    _check_dispatch_safety(req.station_id, dry_run=req.dry_run)
+
+    subs = [
+        s
+        for s in subscriber_service.list_subscribers(include_opted_out=False)
+        if s.get("station_id") == req.station_id
+    ]
     if not subs:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No subscribers registered for this station. Add your test phone in the Operator Directory first.",
+            detail="No active (non-opted-out) subscribers registered for this station.",
         )
 
     provider_key, provider = _resolve_provider(req.provider)
@@ -362,28 +781,45 @@ def broadcast_station_alerts(req: AlertBroadcastRequest, admin: Dict[str, Any] =
             window=req.window or "24-48 hrs",
             emergency="112",
         )
-        res = provider.send_alert(
-            recipient=sub["phone"],
-            message=rendered["rendered_text"],
-            language=sub.get("language", "hi"),
-            station_id=req.station_id,
-            level=req.level,
-            village=sub.get("village", station["villages"][0]),
-            metadata={
-                "subscriber_id": sub["id"],
-                "subscriber_name": sub["name"],
-                "dispatched_by": admin["email"],
-                "broadcast": True,
-            },
-        )
-        if provider_key != "mock" and res.get("success"):
-            mock_provider.record_delivery(res)
+        if req.dry_run:
+            res = mock_provider.send_alert(
+                recipient=sub["phone"],
+                message=rendered["rendered_text"],
+                language=sub.get("language", "hi"),
+                station_id=req.station_id,
+                level=req.level,
+                village=sub.get("village", station["villages"][0]),
+                dry_run=True,
+                metadata={
+                    "subscriber_id": sub["id"],
+                    "dispatched_by": superadmin["email"],
+                    "broadcast": True,
+                },
+            )
+        else:
+            res = provider.send_alert(
+                recipient=sub["phone"],
+                message=rendered["rendered_text"],
+                language=sub.get("language", "hi"),
+                station_id=req.station_id,
+                level=req.level,
+                village=sub.get("village", station["villages"][0]),
+                metadata={
+                    "subscriber_id": sub["id"],
+                    "subscriber_name": sub["name"],
+                    "dispatched_by": superadmin["email"],
+                    "broadcast": True,
+                },
+            )
+            if provider_key != "mock" and res.get("success"):
+                mock_provider.record_delivery(res)
         results.append(res)
 
     succeeded = sum(1 for r in results if r.get("success"))
     return {
         "station_id": req.station_id,
-        "provider": provider_key,
+        "provider": "mock (dry-run)" if req.dry_run else provider_key,
+        "dry_run": req.dry_run,
         "total_targeted": len(subs),
         "succeeded": succeeded,
         "failed": len(subs) - succeeded,
@@ -391,10 +827,18 @@ def broadcast_station_alerts(req: AlertBroadcastRequest, admin: Dict[str, Any] =
     }
 
 
-# Static Frontend Mounting
+# Static Frontend & PWA Assets Mounting
 web_dir = Path("web")
 if web_dir.exists():
     app.mount("/static", StaticFiles(directory="web"), name="static")
+
+    @app.get("/manifest.webmanifest")
+    def pwa_manifest():
+        return FileResponse(web_dir / "manifest.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    def pwa_service_worker():
+        return FileResponse(web_dir / "sw.js", media_type="application/javascript")
 
     @app.get("/")
     def index():

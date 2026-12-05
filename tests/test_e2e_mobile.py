@@ -1,0 +1,116 @@
+"""End-to-end Playwright mobile (390x844) verification for JalSanket v2."""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+
+import pytest
+from playwright.sync_api import expect, sync_playwright
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@contextmanager
+def run_local_server(tmp_path):
+    port = _find_free_port()
+    env = os.environ.copy()
+    env["JALSANKET_DB_PATH"] = str(tmp_path / "e2e.db")
+    env["SUPERADMIN_WHITELIST_EMAILS"] = "super@jalsanket.local"
+    env["ADMIN_WHITELIST_EMAILS"] = "admin@jalsanket.local"
+    env["DEMO_STATIC_OTP"] = "123456"
+    env["TWILIO_ENABLED"] = "false"
+    env["MSG91_ENABLED"] = "false"
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        # Wait briefly for health endpoint
+        import requests
+
+        url = f"http://127.0.0.1:{port}/healthz"
+        for _ in range(40):
+            try:
+                if requests.get(url, timeout=1.0).status_code == 200:
+                    break
+            except Exception:
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("Local E2E server did not become healthy in time")
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+def test_mobile_user_journeys_and_offline_fallback(tmp_path):
+    with run_local_server(tmp_path) as base_url:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            page = context.new_page()
+            console_errors = []
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+
+            page.goto(base_url, wait_until="domcontentloaded")
+            page.wait_for_selector(".station-pick-card", timeout=10000)
+
+            # 1. Verify status view & no horizontal overflow on 390px phone
+            overflow = page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth")
+            assert overflow is False, "Mobile 390px viewport has horizontal overflow"
+
+            # 2. Language switch to Hindi shows draft notice banner
+            page.select_option("#ui-lang-select", "hi")
+            assert page.locator("#draft-ui-notice").is_visible()
+            page.select_option("#ui-lang-select", "en")
+
+            # 3. Learn tab loads & filters sourced cards
+            page.click('[data-tab="learn-screen"]')
+            assert page.locator("#learn-cards-container article").count() >= 5
+            page.fill("#learn-search-input", "Kosi")
+            assert page.locator("#learn-cards-container article").count() >= 1
+
+            # 4. Replay mode loads historical peak on 2024-09-16 without future leakage
+            page.click('[data-tab="status-screen"]')
+            page.click("#map-graph-details summary")
+            page.click("#btn-mode-replay")
+            page.fill("#replay-date-picker", "2024-09-16")
+            page.click("#btn-run-replay")
+            expect(page.locator("#chart-main-title")).to_contain_text("2024-09-16", timeout=10000)
+
+            # 5. Superadmin OTP sign-in, preview & simulated dispatch
+            page.click("#btn-auth-modal")
+            page.fill("#auth-email-input", "super@jalsanket.local")
+            page.click("#btn-request-otp")
+            page.wait_for_selector("#auth-otp-input", state="visible")
+            page.fill("#auth-otp-input", "123456")
+            page.click("#btn-verify-otp")
+            expect(page.locator("#auth-user-status")).to_contain_text("superadmin", timeout=8000)
+
+            page.click('[data-tab="composer-screen"]')
+            expect(page.locator("#composer-rendered-body")).not_to_be_empty(timeout=8000)
+            page.click("#delivery-channel-details summary")
+            page.click("#btn-send-simulated")
+            page.wait_for_selector("#send-status-msg", state="visible", timeout=8000)
+            assert "MOCK-" in page.locator("#send-status-msg").inner_text()
+
+            # Check zero unexpected console errors during all online journeys
+            assert not console_errors, f"Unexpected online console errors: {console_errors}"
+
+            # 6. Offline/network-failure fallback triggers network banner gracefully
+            context.route("**/api/station/*/live", lambda route: route.abort())
+            page.click('[data-tab="status-screen"]')
+            page.click("#btn-mode-live")
+            page.wait_for_selector("#network-fallback-banner", state="visible", timeout=8000)
+
+            browser.close()

@@ -9,7 +9,7 @@ Enforces all core hydrological rules:
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import joblib
@@ -18,11 +18,10 @@ import pandas as pd
 
 from app.services.open_meteo_client import OpenMeteoClient
 from app.services.station_service import StationService
+from ml.config import DATA_END_DATE, REPLAY_MIN_DATE, UPSTREAM_CELLS
 from ml.features import (
-    build_features_df,
     enforce_quantile_order,
     extract_features_at_date,
-    FEATURE_COLUMNS,
     EPSILON,
 )
 
@@ -44,12 +43,53 @@ class ForecastService:
             self._models_cache[station_id] = joblib.load(path)
         return self._models_cache[station_id]
 
+    def _predict_3d_from_features(
+        self, station_id: str, feat_row: pd.DataFrame, current_q: float, base_date: pd.Timestamp, pred_key: str = "discharge_median_m3s"
+    ) -> tuple[List[Dict[str, Any]], List[float]]:
+        """Run 1..3d model predictions supporting both 'direct' and 'residual' formulations."""
+        models = self._get_models(station_id)
+        formulation = models.get("formulation", "direct")
+        base_log = float(np.log(max(current_q, 0.0) + EPSILON))
+        preds: List[Dict[str, Any]] = []
+        medians: List[float] = []
+        for h in [1, 2, 3]:
+            h_models = models["horizons"][f"h{h}"]
+            raw_pt = float(h_models["point"].predict(feat_row)[0])
+            raw_10 = float(h_models["q10"].predict(feat_row)[0])
+            raw_90 = float(h_models["q90"].predict(feat_row)[0])
+            if formulation == "residual":
+                log_point = float(np.clip(base_log + raw_pt, -10.0, 13.0))
+                log_q10 = float(np.clip(base_log + raw_10, -10.0, 13.0))
+                log_q90 = float(np.clip(base_log + raw_90, -10.0, 13.0))
+            else:
+                log_point = float(np.clip(raw_pt, -10.0, 13.0))
+                log_q10 = float(np.clip(raw_10, -10.0, 13.0))
+                log_q90 = float(np.clip(raw_90, -10.0, 13.0))
+
+            point_val = float(np.maximum(0.0, np.exp(log_point) - EPSILON))
+            q10_val = float(np.maximum(0.0, np.exp(log_q10) - EPSILON))
+            q90_val = float(np.maximum(0.0, np.exp(log_q90) - EPSILON))
+            q10_val, point_val, q90_val = enforce_quantile_order(q10_val, point_val, q90_val)
+
+            t_date = (base_date + pd.Timedelta(days=h)).strftime("%Y-%m-%d")
+            medians.append(point_val)
+            preds.append({
+                "date": t_date,
+                "horizon": f"t+{h}d",
+                pred_key: round(point_val, 2),
+                "p10_m3s": round(q10_val, 2),
+                "p90_m3s": round(q90_val, 2),
+            })
+        return preds, medians
+
     def _get_metrics(self) -> Dict[str, Any]:
         if self._metrics_cache is None:
             path = Path("models/model_metrics.json")
             if path.exists():
                 with open(path, "r", encoding="utf-8") as f:
-                    self._metrics_cache = json.load(f)
+                    data = json.load(f)
+                    # Keep only station dictionaries for public /api/metrics compatibility
+                    self._metrics_cache = {k: v for k, v in data.items() if isinstance(v, dict) and "horizons" in v}
             else:
                 self._metrics_cache = {}
         return self._metrics_cache
@@ -344,39 +384,35 @@ class ForecastService:
             
         # 3. JalSanket ML 1-3 day forecast (uses strictly past <= today_ts lag features)
         valid_hist = [h for h in hist_series if h["discharge_m3s"] is not None]
+        # Optional live upstream channel discharge (graceful fallback to target discharge)
+        up_lookup: Dict[str, float] = {}
+        up_cfg = UPSTREAM_CELLS.get(station_id)
+        if up_cfg and not flood_res.get("is_seeded"):
+            try:
+                up_res = self.client.fetch_live_flood(float(up_cfg["lat"]), float(up_cfg["lon"]), past_days=30, forecast_days=1)
+                up_daily = up_res.get("data", {}).get("daily", {})
+                for ut, uq in zip(up_daily.get("time", []), up_daily.get("river_discharge", [])):
+                    if uq is not None:
+                        up_lookup[ut] = float(uq)
+            except Exception:
+                up_lookup = {}
+
         df_recent = pd.DataFrame({
             "date": [h["date"] for h in valid_hist],
             "river_discharge": [h["discharge_m3s"] for h in valid_hist],
+            "upstream_discharge": [up_lookup.get(h["date"], h["discharge_m3s"]) for h in valid_hist],
             "precipitation_sum": [h["rain_mm"] for h in valid_hist]
         })
-        
-        jalsanket_forecast = []
-        jalsanket_medians = []
+
+        jalsanket_forecast: List[Dict[str, Any]] = []
+        jalsanket_medians: List[float] = []
+        curr_q_for_ml = float(valid_hist[-1]["discharge_m3s"]) if valid_hist else 0.0
         try:
             today_ts = pd.Timestamp(times[today_idx])
             feat_row = extract_features_at_date(df_recent, today_ts)
-            models = self._get_models(station_id)
-            
-            for h in [1, 2, 3]:
-                h_models = models["horizons"][f"h{h}"]
-                log_point = h_models["point"].predict(feat_row)[0]
-                log_q10 = h_models["q10"].predict(feat_row)[0]
-                log_q90 = h_models["q90"].predict(feat_row)[0]
-                
-                point_val = float(np.maximum(0.0, np.exp(log_point) - EPSILON))
-                q10_val = float(np.maximum(0.0, np.exp(log_q10) - EPSILON))
-                q90_val = float(np.maximum(0.0, np.exp(log_q90) - EPSILON))
-                q10_val, point_val, q90_val = enforce_quantile_order(q10_val, point_val, q90_val)
-                
-                target_date = (today_ts + pd.Timedelta(days=h)).strftime("%Y-%m-%d")
-                jalsanket_medians.append(point_val)
-                jalsanket_forecast.append({
-                    "date": target_date,
-                    "horizon": f"t+{h}d",
-                    "discharge_median_m3s": round(point_val, 2),
-                    "p10_m3s": round(q10_val, 2),
-                    "p90_m3s": round(q90_val, 2)
-                })
+            jalsanket_forecast, jalsanket_medians = self._predict_3d_from_features(
+                station_id, feat_row, curr_q_for_ml, today_ts, pred_key="discharge_median_m3s"
+            )
         except Exception as e:
             logger.warning(f"Could not compute ML inference for {station_id}: {e}")
             jalsanket_medians = glofas_medians[:3]
@@ -466,39 +502,22 @@ class ForecastService:
         df_raw = df_raw.sort_values("date").reset_index(drop=True)
         
         asof_ts = pd.Timestamp(asof_date)
-        if asof_ts < pd.Timestamp("2021-01-01") or asof_ts > pd.Timestamp("2025-12-25"):
-            raise ValueError(f"As-of date must be within test period (2021-01-01 to 2025-12-25)")
-            
+        min_replay_ts = pd.Timestamp(REPLAY_MIN_DATE)
+        max_replay_ts = min(pd.Timestamp(DATA_END_DATE) - pd.Timedelta(days=3), df_raw["date"].max() - pd.Timedelta(days=3))
+        if asof_ts < min_replay_ts or asof_ts > max_replay_ts:
+            raise ValueError(
+                f"As-of date must be within evaluation test period ({min_replay_ts.date()} to {max_replay_ts.date()})"
+            )
+
         # Strictly truncate history up to asof_ts
         df_past = df_raw[df_raw["date"] <= asof_ts].copy()
-        
+        curr_q_replay = float(df_past.iloc[-1]["river_discharge"])
+
         # Inference features strictly on past data
         feat_row = extract_features_at_date(df_past, asof_ts)
-        models = self._get_models(station_id)
-        
-        # Generate 1-3 day predictions
-        ml_preds = []
-        ml_medians = []
-        for h in [1, 2, 3]:
-            h_models = models["horizons"][f"h{h}"]
-            log_point = h_models["point"].predict(feat_row)[0]
-            log_q10 = h_models["q10"].predict(feat_row)[0]
-            log_q90 = h_models["q90"].predict(feat_row)[0]
-            
-            point_val = float(np.maximum(0.0, np.exp(log_point) - EPSILON))
-            q10_val = float(np.maximum(0.0, np.exp(log_q10) - EPSILON))
-            q90_val = float(np.maximum(0.0, np.exp(log_q90) - EPSILON))
-            q10_val, point_val, q90_val = enforce_quantile_order(q10_val, point_val, q90_val)
-            
-            t_date = (asof_ts + pd.Timedelta(days=h)).strftime("%Y-%m-%d")
-            ml_medians.append(point_val)
-            ml_preds.append({
-                "date": t_date,
-                "horizon": f"t+{h}d",
-                "pred_median_m3s": round(point_val, 2),
-                "p10_m3s": round(q10_val, 2),
-                "p90_m3s": round(q90_val, 2)
-            })
+        ml_preds, ml_medians = self._predict_3d_from_features(
+            station_id, feat_row, curr_q_replay, asof_ts, pred_key="pred_median_m3s"
+        )
             
         # Get past 14 days and actual future 7 days for the hydrograph
         win_start = asof_ts - pd.Timedelta(days=14)

@@ -346,13 +346,21 @@ a:hover {
   border: none;
   border-bottom: 3px solid transparent;
   color: #E2E8F0;
-  padding: var(--space-3) var(--space-4);
+  padding: 11px 14px;
+  min-height: 44px;
   font-family: var(--font-family-base);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .tab-btn {
+    padding: 10px 10px;
+    font-size: 13px;
+  }
 }
 
 .tab-btn:hover {
@@ -1336,11 +1344,24 @@ a:hover {
 }
 
 @media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
   .utility-bar,
   .primary-nav,
   .btn-row,
+  .modal-overlay,
+  #learn-search-input,
+  #btn-print-learn,
   #btn-refresh-logs,
   #btn-refresh-snapshots {
     display: none !important;
+  }
+  .gov-panel,
+  .alert-summary-box,
+  .gov-accordion {
+    border-color: #999999 !important;
+    box-shadow: none !important;
   }
 }
