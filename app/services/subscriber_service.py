@@ -190,6 +190,16 @@ class SubscriberService:
             cur = conn.execute("DELETE FROM subscribers WHERE id = ?", (sub_id,))
             return cur.rowcount > 0
 
+    @staticmethod
+    def _csv_safe_cell(val: Any, is_phone: bool = False) -> Any:
+        if not isinstance(val, str):
+            return val
+        if is_phone and re.fullmatch(r"\+[0-9]{8,15}", val.strip()):
+            return val
+        if val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+            return f"'{val}"
+        return val
+
     def export_csv(self) -> str:
         buf = io.StringIO()
         writer = csv.DictWriter(
@@ -198,7 +208,11 @@ class SubscriberService:
         )
         writer.writeheader()
         for row in self.list_subscribers():
-            writer.writerow(row)
+            safe_row = {
+                k: self._csv_safe_cell(v, is_phone=(k == "phone"))
+                for k, v in row.items()
+            }
+            writer.writerow(safe_row)
         return buf.getvalue()
 
     def import_csv(self, csv_text: str, valid_stations: Optional[set[str]] = None) -> Dict[str, Any]:
@@ -211,15 +225,20 @@ class SubscriberService:
                     raise ValueError(f"Unknown station_id '{station_id}'")
                 phone = (row.get("phone") or "").strip()
                 village = (row.get("village") or "").strip()
+                name = (row.get("name") or "CSV Contact").strip()
+                role_title = (row.get("role_title") or "Field Officer / Test Contact").strip()
                 if not phone or not village:
                     raise ValueError("Missing required phone or village")
+                for txt in (name, village, role_title):
+                    if "<" in txt or ">" in txt or (txt and txt[0] in ("=", "+", "-", "@", "\t", "\r")):
+                        raise ValueError("Unsafe HTML or spreadsheet formula characters blocked in CSV import")
                 self.add_subscriber(
-                    name=(row.get("name") or "CSV Contact").strip(),
+                    name=name,
                     phone=phone,
                     station_id=station_id,
                     village=village,
                     language=(row.get("language") or "hi").strip().lower(),
-                    role_title=(row.get("role_title") or "Field Officer / Test Contact").strip(),
+                    role_title=role_title,
                     allow_update_existing=False,
                 )
                 inserted += 1

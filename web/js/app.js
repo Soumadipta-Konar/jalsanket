@@ -28,6 +28,15 @@ let fallbackSnapshotData = null;
 let leafletLoadingPromise = null;
 let chartJsLoadingPromise = null;
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function getCookieValue(name) {
   const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
   return match ? decodeURIComponent(match[1]) : "";
@@ -1400,8 +1409,8 @@ function renderStationCardsList() {
 
     btn.innerHTML = `
       <div>
-        <div class="station-pick-name">${titlePart}</div>
-        <div class="station-pick-sub">${subPart}</div>
+        <div class="station-pick-name">${escapeHtml(titlePart)}</div>
+        <div class="station-pick-sub">${escapeHtml(subPart)}</div>
       </div>
       <span class="severity-tag severity-normal" id="card-badge-${st.id}"></span>
     `;
@@ -1418,9 +1427,9 @@ function buildMarkerPopupHtml(st) {
   const isSel = st.id === currentStationId;
   return `
     <div style="font-family: sans-serif; font-size: 13px; line-height: 1.45;">
-      <strong>${locStationName(st)}</strong>${isSel ? ` <small style="color:#0B3D6E;">(${t("mapPopupSelected")})</small>` : ""}<br>
-      <b>${t("mapPopupStatus")}:</b> ${t(lvlKey)}<br>
-      <b>${t("mapPopupVillages")}:</b> ${vilList}<br>
+      <strong>${escapeHtml(locStationName(st))}</strong>${isSel ? ` <small style="color:#0B3D6E;">(${escapeHtml(t("mapPopupSelected"))})</small>` : ""}<br>
+      <b>${escapeHtml(t("mapPopupStatus"))}:</b> ${escapeHtml(t(lvlKey))}<br>
+      <b>${escapeHtml(t("mapPopupVillages"))}:</b> ${escapeHtml(vilList)}<br>
       <small style="color:#4A5260;">${st.snapped_lat.toFixed(3)}°N, ${st.snapped_lon.toFixed(3)}°E • ${t("modelNodeNote")}</small><br>
       <a href="#status" onclick="selectStationFromMap('${st.id}')" style="color: #0B5CAD; font-weight: bold; display: inline-block; margin-top: 4px;">${t("viewGraphLink")}</a>
     </div>
@@ -1742,6 +1751,27 @@ function updateAlertSummary(data) {
   document.getElementById("asb-window-text").textContent = level === "NORMAL" ? "" : buildLocalizedWindowText(alert.expected_window);
   document.getElementById("asb-rationale-text").textContent = buildPlainExplanation(data);
 
+  const lowConfEl = document.getElementById("low-confidence-advisory");
+  const adv = data.confidence_advisory || {};
+  if (lowConfEl) {
+    if (adv.low_confidence || (adv.p90_warning_advisory && level !== "WARNING" && level !== "DANGER")) {
+      if (currentUiLang === "hi") {
+        lowConfEl.textContent = adv.low_confidence
+          ? "कम भरोसा सूचना (द्वारकेश्वर): अचानक तेज बारिश में 2–3 दिन पहले बड़ी बाढ़ पकड़ना कठिन है (p50 ने 0/4 और p90 ने 3/4 पुरानी घटनाएं पकड़ीं)। भारी बारिश में हमेशा CWC/IMD सलाह देखें।"
+          : `ऊपरी सीमा (p90) चेतावनी स्तर तक पहुँच रही है — सतर्क रहें और नया अपडेट देखते रहें।`;
+      } else if (currentUiLang === "bn") {
+        lowConfEl.textContent = adv.low_confidence
+          ? "কম নির্ভরযোগ্যতা নোট (দ্বারকেশ্বর): হঠাৎ ভারী বৃষ্টিতে ২–৩ দিন আগে বড় বন্যা ধরা কঠিন (p50 ০/৪ এবং p90 ৩/৪টি পুরনো ঘটনা ধরেছে)। ভারী বর্ষণে CWC/IMD সতর্কতা দেখুন।"
+          : "উচ্চ সীমা (p90) সতর্কতা সীমা ছুঁয়েছে — নিয়মিত আপডেট লক্ষ্য রাখুন।";
+      } else {
+        lowConfEl.textContent = adv.advisory_note || "Lower confidence on rapid surges — monitor CWC/IMD updates closely.";
+      }
+      lowConfEl.style.display = "block";
+    } else {
+      lowConfEl.style.display = "none";
+    }
+  }
+
   const tipsUl = document.getElementById("action-checklist-ul");
   if (tipsUl) {
     tipsUl.innerHTML = "";
@@ -1779,9 +1809,13 @@ function renderActionIntelligence(data) {
         ? "4 मॉडल अनुमान ट्रैक (2 GloFAS + 2 जलसंकेत)"
         : (currentUiLang === "bn" ? "৪টি মডেল ট্র্যাক (২টি GloFAS + ২টি জলসংকেত)" : (intel.tracks_note || ""));
     }
-    crestEl.textContent = intel.projected_peak_date
-      ? `${intel.projected_peak_m3s} m³/s (${intel.projected_peak_date})`
+    const adv = data.confidence_advisory || {};
+    const probTxt = adv.warning_probability_1_3d !== undefined && adv.warning_probability_1_3d !== null
+      ? ` • 1–3d Warning Prob: ${Math.round(adv.warning_probability_1_3d * 100)}% (Watch: ${Math.round((adv.watch_probability_1_3d || 0) * 100)}%)`
       : "";
+    crestEl.textContent = (intel.projected_peak_date
+      ? `${intel.projected_peak_m3s} m³/s (${intel.projected_peak_date})`
+      : "") + probTxt;
   }
 
   if (jumpBtn && data.station) {
@@ -2659,12 +2693,12 @@ async function loadForecastSnapshots() {
       const jsStr = (s.jalsanket_3d || []).map(x => `${x.point_m3s}`).join(" / ");
       const glStr = (s.glofas_3d || []).map(x => `${x.median_m3s}`).join(" / ");
       tr.innerHTML = `
-        <td><code>${s.issue_date}</code></td>
-        <td>${s.station_name || s.station_id}</td>
-        <td><span class="severity-tag severity-${String(s.alert_level || "normal").toLowerCase()}">${s.alert_level || "NORMAL"}</span></td>
-        <td><code>${jsStr || "-"}</code></td>
-        <td><code>${glStr || "-"}</code></td>
-        <td>${s.feed_source || "-"}</td>
+        <td><code>${escapeHtml(s.issue_date)}</code></td>
+        <td>${escapeHtml(s.station_name || s.station_id)}</td>
+        <td><span class="severity-tag severity-${escapeHtml(String(s.alert_level || "normal").toLowerCase())}">${escapeHtml(s.alert_level || "NORMAL")}</span></td>
+        <td><code>${escapeHtml(jsStr || "-")}</code></td>
+        <td><code>${escapeHtml(glStr || "-")}</code></td>
+        <td>${escapeHtml(s.feed_source || "-")}</td>
       `;
       tbody.appendChild(tr);
     });

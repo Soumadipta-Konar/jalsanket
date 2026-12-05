@@ -11,10 +11,18 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: ENVIRONMENT
+        value: production
       - key: AUTH_SECRET_KEY
         generateValue: true
       - key: ADMIN_WHITELIST_EMAILS
         sync: false
+      - key: SUPERADMIN_WHITELIST_EMAILS
+        sync: false
+      - key: ALLOW_ORIGINS
+        value: https://jalsanket.vercel.app
+      - key: DAILY_SMS_CAP
+        value: "100"
       - key: ALERT_PROVIDER
         value: mock
       - key: TWILIO_ENABLED

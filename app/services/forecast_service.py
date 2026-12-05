@@ -258,10 +258,66 @@ class ForecastService:
             "tracks_above_watch": watch_agree,
             "tracks_above_warning": warning_agree,
             "tracks_above_danger": danger_agree,
+            "p90_warning_advisory": bool(m_p90 >= warning_th),
+            "p90_peak_m3s": round(max(m_p90, 0.0), 1),
             "projected_peak_date": peak_date,
             "projected_peak_m3s": round(max(peak_val, 0.0), 1),
             "recommended_sms_level": recommended_sms_level,
             "preparedness_checklist": checklist,
+        }
+
+    def compute_probabilistic_and_confidence_advisory(
+        self,
+        station_id: str,
+        df_window: pd.DataFrame,
+        asof_ts: pd.Timestamp,
+        thresholds: Dict[str, Any],
+        action_intel: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Compute calibrated 1-3d exceedance probabilities & Darakeswar/flashy low-confidence notice."""
+        models = self._get_models(station_id)
+        wc = models.get("warning_classifier") or {}
+        watch_prob = None
+        warn_prob = None
+        if wc:
+            try:
+                from ml.features import build_features_df
+                from ml.warning_experiments import predict_calibrated_proba
+                df_c = build_features_df(df_window[df_window["date"] <= asof_ts].copy(), include_targets=False)
+                row_df = df_c[df_c["date"] == asof_ts]
+                if row_df.empty:
+                    row_df = df_c.iloc[[-1]]
+                if not row_df.isna().any().any():
+                    watch_th = float(wc.get("prod_watch_th", thresholds.get("watch", 1000.0)))
+                    warn_th = float(wc.get("prod_warn_th", thresholds.get("warning", 2000.0)))
+                    if wc.get("watch_clf") is not None:
+                        watch_prob = round(float(predict_calibrated_proba(wc["watch_clf"], wc.get("watch_iso"), row_df, watch_th, warn_th)[0]), 3)
+                    if wc.get("clf") is not None:
+                        warn_prob = round(float(predict_calibrated_proba(wc["clf"], wc.get("iso"), row_df, watch_th, warn_th)[0]), 3)
+            except Exception as exc:
+                logger.debug("Classifier probability unavailable for %s: %s", station_id, exc)
+
+        is_low_conf = station_id == "darakeswar_arambagh" or bool(wc.get("low_confidence_warning", False) and station_id == "darakeswar_arambagh")
+        p90_warn = bool(action_intel.get("p90_warning_advisory"))
+        note = None
+        if is_low_conf:
+            note = (
+                "Lower confidence on Darakeswar sudden rises: median forecasts (p50) missed 4/4 historical Warning crests "
+                "in 2010–2026 Walk-Forward checks due to fast steep-slope storm surges (p90 upper bound caught 3/4 at 0.18 false alarms/season). "
+                "Follow CWC/IMD and District warnings during heavy rain even when status reads Safe/Watch."
+            )
+        elif p90_warn:
+            note = (
+                f"Upper quantile (p90={action_intel.get('p90_peak_m3s')} m³/s) crosses Warning threshold — "
+                "early high-risk tail signal; monitor updates closely."
+            )
+
+        return {
+            "low_confidence": is_low_conf,
+            "p90_warning_advisory": p90_warn,
+            "watch_probability_1_3d": watch_prob,
+            "warning_probability_1_3d": warn_prob,
+            "advisory_note": note,
         }
 
     @staticmethod
@@ -439,6 +495,13 @@ class ForecastService:
             jalsanket_forecast=jalsanket_forecast,
             thresholds=thresholds,
         )
+        conf_adv = self.compute_probabilistic_and_confidence_advisory(
+            station_id=station_id,
+            df_window=df_recent,
+            asof_ts=pd.Timestamp(times[today_idx]),
+            thresholds=thresholds,
+            action_intel=action_intel,
+        )
         rainfall_caveat = self.compute_rainfall_caveat(
             hist_series=hist_series,
             glofas_forecast=glofas_forecast,
@@ -475,6 +538,7 @@ class ForecastService:
                 "error": flood_res.get("error") or rain_res.get("error")
             },
             "alert": alert_info,
+            "confidence_advisory": conf_adv,
             "rainfall_caveat": rainfall_caveat,
             "action_intelligence": action_intel,
             "thresholds": thresholds,
@@ -564,6 +628,13 @@ class ForecastService:
             jalsanket_forecast=ml_preds,
             thresholds=thresholds,
         )
+        conf_adv = self.compute_probabilistic_and_confidence_advisory(
+            station_id=station_id,
+            df_window=df_past,
+            asof_ts=asof_ts,
+            thresholds=thresholds,
+            action_intel=action_intel,
+        )
         
         # Top test peaks for 1-click exploration
         metrics_data = self._get_metrics()
@@ -577,6 +648,7 @@ class ForecastService:
             "asof_date": asof_date,
             "persistence_value_m3s": round(persistence_val, 2),
             "alert": alert_info,
+            "confidence_advisory": conf_adv,
             "action_intelligence": action_intel,
             "thresholds": thresholds,
             "hydrograph": hydrograph,

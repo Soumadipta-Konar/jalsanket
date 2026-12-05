@@ -123,11 +123,85 @@
 
 ---
 
-## 5. Honest Assessment & Limitations
-1. **Persistence at 1-Day Lead:** On `Damodar near Udaynarayanpur` (regulated by Maithon/Panchet/Durgapur DVC barrages), `t+1d` channel inertia makes persistence hard to beat cleanly (`NSE` near parity, and rapid gate openings remain unpredictable from rainfall alone). At `t+2d` and `t+3d`, ML consistently beats both persistence and Ridge across all 4 rivers.
-2. **Warning-Level Detection at Longer Leads (Bengal Rivers):** High return-period Warning events (`>= 5-yr`) on flashy/regulated Darakeswar and Damodar remain sparse and difficult at `t+2d`–`t+3d`. Users must treat 3-day forecasts as early situational awareness paired with CWC/IMD/District advisories.
-3. **Dam Regimes Predate 1984:** Major barrages on Damodar (1955–1959), Kosi (1963), and Gandak (1969) all predate GloFAS v4's `1997–2026` record, so no artificial post-1997 structural break flag was added.
-4. **No Physical Gauge Telemetry Yet:** Public India-WRIS/CWC portals provide web visualization/bulletins rather than an openly licensed, unauthenticated programmatic daily discharge API; CWC comparison remains scheduled for the Feb–Mar 2027 validation phase.
+## 5. Warning-Level Event Diagnostics & Detection Methods (Walk-Forward `2010–2026`)
+
+### 5A. Root-Cause Diagnosis of Missed Darakeswar Warning Peaks
+In Walk-Forward `2010–2026` evaluation, median regression (`p50`) missed **4/4** `Warning` (`>= 5-yr`) episodes on **Darakeswar at Arambagh** (`docs/screens/warning_diag_darakeswar_arambagh.png`), while catching `4/4` on Damodar, `6/6` on Kosi, and `6/6` on Gandak within the episode issue window:
+
+| Station | Peak Date | Peak Flow (m³/s) | Fold Warn (m³/s) | 24h Jump (m³/s) | Rise-Window Rain | Max `p50` / `p90` Pred | `p50` / `p90` Caught? | Primary Diagnosis |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Darakeswar at Arambagh** | `2011-06-18` | 917.3 | 780.6 | +443.0 (1.93x) | 209.3 mm | 596.0 / **788.5** | No / Yes | `median_damping_below_5yr_threshold` |
+| **Darakeswar at Arambagh** | `2013-10-26` | 860.0 | 786.1 | +332.5 (1.63x) | 211.2 mm | 633.9 / **783.2** | No / No | `median_damping_below_5yr_threshold` |
+| **Darakeswar at Arambagh** | `2021-09-22` | 786.0 | 752.8 | +238.8 (1.44x) | 127.0 mm | 679.5 / **811.9** | No / Yes | `median_damping_below_5yr_threshold` |
+| **Darakeswar at Arambagh** | `2024-09-17` | 1311.2 | 737.7 | +208.1 (3.02x) | 185.1 mm | 641.2 / **754.4** | No / Yes | `sudden_multi_fold_surge_or_unseen_future_rain` |
+
+- **Why Darakeswar Missed Under `p50`:** Darakeswar drains steep Chota Nagpur lateritic slopes into the flat Arambagh/Hooghly floodplain ([CWC](https://cwc.gov.in/)). Multi-day storms (`127–211 mm` over the rise window) produce sudden `+208` to `+443 m³/s` 24-hour jumps largely invisible before storm rainfall begins (`t+2d..t+3d`). Even after rising starts (`434–547 m³/s`), tree-leaf median averaging (`p50`) damps peaks to `596–680 m³/s` (`10–24%` below the `738–786 m³/s` Warning line), whereas the upper quantile **`p90` (`754–812 m³/s`) catches 3/4** (`2011-06-18`, `2021-09-22`, `2024-09-17`), missing only `2013-10-26` by `2.9 m³/s`.
+- **Why Damodar 3-Day CSI Drops Despite Reservoir Catchment:** Lower Damodar flows at Udaynarayanpur are regulated by Maithon, Panchet, and Durgapur Barrage operations ([DVC](https://www.dvc.gov.in/) / [CWC](https://cwc.gov.in/)). Unannounced gate releases cannot be inferred from daily catchment rainfall 2–3 days ahead.
+
+### 5B. Walk-Forward Comparison Across Warning Detection Strategies (`17 Monsoon Seasons`)
+
+| Station | Detection Method | Episode Hit Rate | False Alarms / Season | Mean Lead (d) | Daily 3d CSI |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Darakeswar at Arambagh** | Median (`p50 >= Warn`) | 0/4 (0.0%) | 0.00 | N/A | 0.000 |
+| **Darakeswar at Arambagh** | Upper Quantile (`p90 >= Warn`) | 3/4 (75.0%) | 0.18 | 1.33 | 0.188 |
+| **Darakeswar at Arambagh** | High-Flow Weighted `p50` | 0/4 (0.0%) | 0.00 | N/A | 0.000 |
+| **Darakeswar at Arambagh** | Calibrated Clf (`p >= 0.15`) | 2/4 (50.0%) | 0.41 | 1.0 | 0.069 |
+| **Damodar near Udaynarayanpur** | Median (`p50 >= Warn`) | 4/4 (100.0%) | 0.18 | 1.5 | 0.217 |
+| **Damodar near Udaynarayanpur** | Upper Quantile (`p90 >= Warn`) | 4/4 (100.0%) | 0.47 | 1.75 | 0.324 |
+| **Damodar near Udaynarayanpur** | High-Flow Weighted `p50` | 4/4 (100.0%) | 0.18 | 1.5 | 0.360 |
+| **Damodar near Udaynarayanpur** | Calibrated Clf (`p >= 0.20`) | 3/4 (75.0%) | 0.71 | 1.67 | 0.113 |
+| **Kosi near Kursela** | Median (`p50 >= Warn`) | 6/6 (100.0%) | 0.18 | 2.67 | 0.460 |
+| **Kosi near Kursela** | Upper Quantile (`p90 >= Warn`) | 6/6 (100.0%) | 0.24 | 3.17 | 0.612 |
+| **Kosi near Kursela** | High-Flow Weighted `p50` | 6/6 (100.0%) | 0.18 | 2.67 | 0.508 |
+| **Kosi near Kursela** | Calibrated Clf (`p >= 0.15`) | 4/6 (66.7%) | 1.24 | 4.0 | 0.199 |
+| **Gandak at Hajipur** | Median (`p50 >= Warn`) | 6/6 (100.0%) | 0.29 | 3.5 | 0.513 |
+| **Gandak at Hajipur** | Upper Quantile (`p90 >= Warn`) | 6/6 (100.0%) | 0.82 | 4.5 | 0.482 |
+| **Gandak at Hajipur** | High-Flow Weighted `p50` | 6/6 (100.0%) | 0.24 | 3.83 | 0.506 |
+| **Gandak at Hajipur** | Calibrated Clf (`p >= 0.40`) | 3/6 (50.0%) | 0.35 | 1.33 | 0.102 |
+
+### 5C. Calibrated Classifier Probability Threshold Trade-Off Table (`2010–2026` Walk-Forward)
+*Operating points selected strictly by pooled Walk-Forward `Episode F1` subject to `<= 1.5` false alarms/season (never tuned on 2026 alone).*
+
+| Station | Prob Threshold | Hit Rate (Episodes) | False Alarms / Season | Mean Lead (d) | Daily 3d CSI |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Darakeswar at Arambagh** | `0.05` | 75.0% (3/4) | 3.00 | 1.67 | 0.035 |
+| **Darakeswar at Arambagh** | `0.10` | 75.0% (3/4) | 1.53 | 1.67 | 0.060 |
+| **Darakeswar at Arambagh** | `0.15` **(WF Pick)** | 50.0% (2/4) | 0.41 | 1.0 | 0.069 |
+| **Darakeswar at Arambagh** | `0.20` | 25.0% (1/4) | 0.24 | 1.0 | 0.050 |
+| **Darakeswar at Arambagh** | `0.30` | 25.0% (1/4) | 0.12 | 1.0 | 0.059 |
+| **Darakeswar at Arambagh** | `0.40` | 0.0% (0/4) | 0.00 | N/A | 0.000 |
+| **Darakeswar at Arambagh** | `0.50` | 0.0% (0/4) | 0.00 | N/A | 0.000 |
+| **Damodar near Udaynarayanpur** | `0.05` | 100.0% (4/4) | 1.65 | 2.5 | 0.081 |
+| **Damodar near Udaynarayanpur** | `0.10` | 100.0% (4/4) | 1.65 | 2.0 | 0.081 |
+| **Damodar near Udaynarayanpur** | `0.15` | 75.0% (3/4) | 1.65 | 1.67 | 0.067 |
+| **Damodar near Udaynarayanpur** | `0.20` **(WF Pick)** | 75.0% (3/4) | 0.71 | 1.67 | 0.113 |
+| **Damodar near Udaynarayanpur** | `0.30` | 75.0% (3/4) | 0.71 | 1.67 | 0.113 |
+| **Damodar near Udaynarayanpur** | `0.40` | 75.0% (3/4) | 0.82 | 1.67 | 0.118 |
+| **Damodar near Udaynarayanpur** | `0.50` | 75.0% (3/4) | 0.82 | 1.67 | 0.118 |
+| **Kosi near Kursela** | `0.05` | 83.3% (5/6) | 3.12 | 4.4 | 0.142 |
+| **Kosi near Kursela** | `0.10` | 83.3% (5/6) | 1.65 | 4.4 | 0.202 |
+| **Kosi near Kursela** | `0.15` **(WF Pick)** | 66.7% (4/6) | 1.24 | 4.0 | 0.199 |
+| **Kosi near Kursela** | `0.20` | 33.3% (2/6) | 1.06 | 7.0 | 0.215 |
+| **Kosi near Kursela** | `0.30` | 33.3% (2/6) | 0.59 | 6.5 | 0.317 |
+| **Kosi near Kursela** | `0.40` | 33.3% (2/6) | 0.47 | 6.5 | 0.293 |
+| **Kosi near Kursela** | `0.50` | 33.3% (2/6) | 0.47 | 6.5 | 0.301 |
+| **Gandak at Hajipur** | `0.05` | 83.3% (5/6) | 1.94 | 5.4 | 0.166 |
+| **Gandak at Hajipur** | `0.10` | 83.3% (5/6) | 1.53 | 5.2 | 0.177 |
+| **Gandak at Hajipur** | `0.15` | 83.3% (5/6) | 1.29 | 5.2 | 0.215 |
+| **Gandak at Hajipur** | `0.20` | 83.3% (5/6) | 1.12 | 4.0 | 0.169 |
+| **Gandak at Hajipur** | `0.30` | 50.0% (3/6) | 0.76 | 1.33 | 0.094 |
+| **Gandak at Hajipur** | `0.40` **(WF Pick)** | 50.0% (3/6) | 0.35 | 1.33 | 0.102 |
+| **Gandak at Hajipur** | `0.50` | 33.3% (2/6) | 0.18 | 1.0 | 0.071 |
+
+- **Honest Scientific Finding:** Because `>= 5-yr` Warning events occur on `< 0.5%` of days, collapsing flow magnitudes into binary `0/1` classifier labels discards magnitude trend information near the threshold and loses to quantile/weighted regression at tolerable false-alarm budgets. **`p90` upper-bound triggering** improves Darakeswar episode detection from **0/4 (0%) to 3/4 (75%)** at **0.18 false alarms/season** (`3` false-alarm clusters over 17 seasons) and improves Kosi `3d CSI` from **0.460 to 0.612** (`0.24 FA/yr`). **High-flow sample weighting** lifts Damodar `3d CSI` (`0.217 -> 0.360`) and trims Gandak false alarms (`0.29 -> 0.24 FA/yr`).
+- **Mandatory Darakeswar Lower-Confidence Disclosure:** Because Darakeswar multi-day Warning skill remains low-confidence (`p50` `0/4`; `p90` daily `3d CSI = 0.188`, `2013-10-26` still missed), the UI explicitly displays a **Lower-Confidence Notice** on Darakeswar advising users to follow [CWC](https://cwc.gov.in/) / [IMD](https://mausam.imd.gov.in/) notices during monsoon downpours.
+
+---
+
+## 6. Honest Assessment & Limitations
+1. **Persistence at 1-Day Lead:** On `Damodar near Udaynarayanpur` (regulated by Maithon/Panchet/Durgapur [DVC](https://www.dvc.gov.in/) barrages), `t+1d` channel inertia makes persistence close (`0.985` vs `0.978` NSE), and gate openings remain unobservable from rainfall alone.
+2. **Dam Regimes Predate 1984:** Major barrages on Damodar (1955–1959), Kosi (1963), and Gandak (1969) predate GloFAS v4's `1997–2026` record.
+3. **No Physical Gauge Telemetry Yet:** Official [CWC Flood Forecasting](https://ffs.india-water.gov.in/) comparison remains scheduled for the 2027 validation phase.
 
 ---
 
