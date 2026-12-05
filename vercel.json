@@ -10,11 +10,11 @@
     },
     {
       "source": "/api/:path*",
-      "destination": "https://jalsanket-flood-warning.onrender.com/api/:path*"
+      "destination": "https://jalsanket.onrender.com/api/:path*"
     },
     {
       "source": "/healthz",
-      "destination": "https://jalsanket-flood-warning.onrender.com/healthz"
+      "destination": "https://jalsanket.onrender.com/healthz"
     }
   ]
 }
