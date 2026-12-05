@@ -3,6 +3,8 @@
 </p>
 
 <p align="center">
+  <a href="https://jalsanket.vercel.app/"><img src="https://img.shields.io/badge/Live%20App-jalsanket.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live App on Vercel"></a>
+  <a href="https://jalsanket.onrender.com/healthz"><img src="https://img.shields.io/badge/API%20Status-Live%20on%20Render-46E3B7?style=for-the-badge&logo=render&logoColor=000000" alt="FastAPI Backend on Render"></a>
   <img src="https://img.shields.io/badge/Seva%20First%20Challenge-Disaster%20Management%20%26%20Safety-0B3D6E?style=for-the-badge" alt="Seva First Innovation Challenge">
   <img src="https://img.shields.io/badge/Lead%20Time-1--3%20Days%20Ahead-0284C7?style=for-the-badge" alt="1-3 days lead time">
   <img src="https://img.shields.io/badge/Data%20Leakage-0%20(Pytest%20Verified)-166534?style=for-the-badge" alt="Zero data leakage">
@@ -14,6 +16,9 @@
 <h1 align="center">JalSanket (জলসংকেত / जलसंकेत)</h1>
 <p align="center">
   <b>Community-First Flood Early Warning &amp; Multilingual Village Alert Prototype for Bihar &amp; West Bengal</b>
+</p>
+<p align="center">
+  <b>Live Deployment:</b> <a href="https://jalsanket.vercel.app/">https://jalsanket.vercel.app/</a> (Frontend on Vercel) &bull; <a href="https://jalsanket.onrender.com/healthz">https://jalsanket.onrender.com</a> (FastAPI ML Backend on Render)
 </p>
 
 <p align="center">
@@ -260,6 +265,10 @@ python -m pytest tests/ -v
 docker build -t jalsanket:latest .
 docker run -d -p 8000:8000 --env-file .env --name jalsanket-app jalsanket:latest
 ```
+
+### Production Deployment (Vercel + Render)
+- **Live Web Portal (Vercel Edge CDN):** [`https://jalsanket.vercel.app/`](https://jalsanket.vercel.app/) — serves `web/` statically and proxies `/api/*` and `/healthz` same-origin via [`vercel.json`](vercel.json).
+- **Live ML Backend (Render Web Service):** [`https://jalsanket.onrender.com`](https://jalsanket.onrender.com/healthz) — runs FastAPI + `scikit-learn` quantile models via [`render.yaml`](render.yaml). *(Free-tier instances sleep after inactivity, so the first request after idle may take ~30–50s to warm up.)*
 
 ---
 
