@@ -1,16 +1,16 @@
 /* JalSanket Offline-First Service Worker (PWA) */
-const SHELL_CACHE = "jalsanket-shell-v3ui";
-const API_CACHE = "jalsanket-api-v3";
+const SHELL_CACHE = "jalsanket-shell-v3r2";
+const API_CACHE = "jalsanket-api-v3r2";
 
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
-  "/static/css/styles.css?v=v3ui",
+  "/static/css/styles.css?v=v3r2",
   "/static/assets/leaflet/leaflet.css",
   "/static/assets/leaflet/leaflet.js",
   "/static/data/regional-map.json",
-  "/static/js/learn_data.js?v=v2",
-  "/static/js/app.js?v=v3ui",
+  "/static/js/learn_data.js?v=v3r2",
+  "/static/js/app.js?v=v3r2",
   "/static/data/fallback_snapshot.json",
   "/static/assets/icon-192.png"
 ];
@@ -76,7 +76,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for approved public shell paths only
   const isApprovedShell =
     url.pathname === "/" ||
     url.pathname === "/demo" ||
@@ -84,6 +83,31 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/static/");
   if (!isApprovedShell) return;
 
+  // Network-first for HTML/JS/CSS/JSON shell so deploys apply immediately, falling back to cache offline
+  const isFreshAsset =
+    url.pathname === "/" ||
+    url.pathname === "/demo" ||
+    url.pathname.startsWith("/static/js/") ||
+    url.pathname.startsWith("/static/css/") ||
+    url.pathname === "/static/data/fallback_snapshot.json";
+
+  if (isFreshAsset) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const cc = (res.headers.get("Cache-Control") || "").toLowerCase();
+          if (res.ok && !cc.includes("no-store") && !cc.includes("private")) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for static maps, icons & leaflet assets
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)

@@ -986,7 +986,7 @@ function applyUiLanguage(lang) {
   const activeTab = document.querySelector(".tab-btn.active");
   if (activeTab) {
     const h1El = document.getElementById("page-title-h1");
-    if (h1El) h1El.textContent = activeTab.textContent.trim();
+    if (h1El) h1El.textContent = (activeTab.querySelector(".nav-desktop-only") || activeTab).textContent.trim();
   }
 
   applyAuthUIState();
@@ -1236,7 +1236,7 @@ function setupNavigation() {
       document.getElementById(targetId)?.classList.add("active");
 
       const h1El = document.getElementById("page-title-h1");
-      if (h1El) h1El.textContent = tab.textContent.trim();
+      if (h1El) h1El.textContent = (tab.querySelector(".nav-desktop-only") || tab).textContent.trim();
 
       if (targetId === "status-screen") {
         setTimeout(() => {
@@ -1717,10 +1717,10 @@ function renderMiniBasinStrip() {
   const host = document.getElementById("mini-basin-strip");
   if (!host || !stationsData.length) return;
   const coords = {
-    gandak_hajipur: { x: 96, y: 18, label: "Gandak" },
-    kosi_kursela: { x: 184, y: 18, label: "Kosi" },
-    darakeswar_arambagh: { x: 244, y: 39, label: "Darakeswar" },
-    damodar_udaynarayanpur: { x: 288, y: 42, label: "Damodar" }
+    gandak_hajipur: { x: 82, y: 18, anchor: "start", dx: 9, dy: 4 },
+    kosi_kursela: { x: 168, y: 18, anchor: "start", dx: 9, dy: 4 },
+    darakeswar_arambagh: { x: 248, y: 39, anchor: "end", dx: -9, dy: 3 },
+    damodar_udaynarayanpur: { x: 282, y: 42, anchor: "start", dx: 9, dy: 4 }
   };
   const colorFor = (lvl, kind) => {
     if (kind === "stale" || lvl === "UNAVAILABLE") return "#64748b";
@@ -1730,13 +1730,13 @@ function renderMiniBasinStrip() {
     return kind === "demo_replay" || kind === "replay" ? "#0b5cad" : "#10b981";
   };
   const dots = stationsData.map((st) => {
-    const pos = coords[st.id] || { x: 60, y: 28, label: st.river };
+    const pos = coords[st.id] || { x: 60, y: 28, anchor: "start", dx: 9, dy: 4 };
     const sum = forecastSummaryByStation[st.id];
     const fill = colorFor(lastAlertLevelByStation[st.id] || "UNAVAILABLE", sum?.stateKind);
     const active = st.id === currentStationId;
     return `<g style="cursor:pointer;" onclick="selectStationFromMap('${st.id}')">
       <circle cx="${pos.x}" cy="${pos.y}" r="${active ? 7 : 5}" fill="${fill}" stroke="${active ? "#0B3D6E" : "#ffffff"}" stroke-width="${active ? 2.5 : 1.5}"></circle>
-      <text x="${pos.x + 9}" y="${pos.y + 4}" font-size="10" fill="currentColor" font-weight="${active ? "700" : "500"}">${escapeHtml(locRiverName(st.river))}</text>
+      <text x="${pos.x + pos.dx}" y="${pos.y + pos.dy}" text-anchor="${pos.anchor}" font-size="10" fill="currentColor" font-weight="${active ? "700" : "500"}">${escapeHtml(locRiverName(st.river))}</text>
     </g>`;
   }).join("");
   host.innerHTML = `

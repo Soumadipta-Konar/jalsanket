@@ -89,6 +89,7 @@ def test_mobile_user_journeys_and_offline_fallback(tmp_path, width):
 
             # 1. Verify status view, Darakeswar lower-confidence note & no horizontal overflow on 390px phone
             expect(page.locator("#low-confidence-advisory")).to_be_visible(timeout=12000)
+            expect(page.locator("#page-title-h1")).to_have_text("Flood Status", timeout=8000)
             expect(page.locator("#sources-side-by-side-panel h2")).to_have_text("River forecasts and official bulletins", timeout=8000)
             expect(page.locator("#live-feed-notice-text")).to_contain_text("Replay demo, data from", timeout=8000)
             expect(page.locator("#outlook-3day-grid")).to_contain_text("Replay day 1", timeout=8000)
