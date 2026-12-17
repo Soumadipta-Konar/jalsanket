@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://jalsanket.vercel.app/"><img src="https://img.shields.io/badge/Live%20App-jalsanket.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live App on Vercel"></a>
+  <a href="https://www.youtube.com/watch?v=07fBYpl5-EI"><img src="https://img.shields.io/badge/YouTube-Watch%20Demo%20(1m%2024s)-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch JalSanket Demo on YouTube"></a>
   <a href="https://jalsanket.onrender.com/healthz"><img src="https://img.shields.io/badge/API%20Status-Live%20on%20Render-46E3B7?style=for-the-badge&logo=render&logoColor=000000" alt="FastAPI Backend on Render"></a>
   <img src="https://img.shields.io/badge/Seva%20First%20Challenge-Disaster%20Management%20%26%20Safety-0B3D6E?style=for-the-badge" alt="Seva First Innovation Challenge">
   <img src="https://img.shields.io/badge/Lead%20Time-1--3%20Days%20Ahead-0284C7?style=for-the-badge" alt="1-3 days lead time">
   <img src="https://img.shields.io/badge/Data%20Leakage-0%20(Pytest%20Verified)-166534?style=for-the-badge" alt="Zero data leakage">
   <img src="https://img.shields.io/badge/Tests-Pytest%20%2B%20Playwright%20Verified-15803D?style=for-the-badge" alt="Automated Tests Verified">
-  <img src="https://github.com/Soumadipta-Konar/jalsanket/actions/workflows/ci.yml/badge.svg?branch=v2" alt="CI Status">
+  <img src="https://github.com/Soumadipta-Konar/jalsanket/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status">
   <img src="https://img.shields.io/badge/Languages-BN%20%7C%20HI%20%7C%20BHO%20%7C%20MAI%20%7C%20EN-6D28D9?style=for-the-badge" alt="5 alert languages">
   <img src="https://img.shields.io/badge/License-MIT-CA8A04?style=for-the-badge" alt="MIT License">
 </p>
@@ -22,14 +23,20 @@
   JalSanket is <b>not</b> a replacement for or improvement over official forecasts. CWC, state water departments, IMD, and Google already publish flood forecasts; JalSanket combines official and open signals, links checkpoints to villages, and helps authorized human operators prepare and send local-language, action-first messages.
 </p>
 <p align="center">
-  <b>Live Deployment:</b> <a href="https://jalsanket.vercel.app/">https://jalsanket.vercel.app/</a> (Frontend on Vercel) &bull; <a href="https://jalsanket.onrender.com/healthz">https://jalsanket.onrender.com</a> (FastAPI Backend on Render) &bull; <a href="docs/CLAIMS.md">Headline Claims (`docs/CLAIMS.md`)</a>
+  <b>Live Deployment:</b> <a href="https://jalsanket.vercel.app/">https://jalsanket.vercel.app/</a> (Frontend on Vercel) &bull; <a href="https://jalsanket.onrender.com/healthz">https://jalsanket.onrender.com</a> (FastAPI Backend on Render) &bull; <a href="https://www.youtube.com/watch?v=07fBYpl5-EI">YouTube Demo (1m 24s)</a> &bull; <a href="docs/CLAIMS.md">Headline Claims (`docs/CLAIMS.md`)</a>
 </p>
 
-## Demo Video (20s Walkthrough)
+## Demo Video (84s Walkthrough)
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=07fBYpl5-EI">
+    <img src="https://img.youtube.com/vi/07fBYpl5-EI/maxresdefault.jpg" width="100%" alt="Watch JalSanket Full Walkthrough Video on YouTube">
+  </a>
+</p>
 
 <video src="jalsanket.mp4" width="100%" controls playsinline></video>
 
-> **[Watch / Download JalSanket Demo Video (`jalsanket.mp4`)](https://github.com/Soumadipta-Konar/jalsanket/blob/main/jalsanket.mp4)** — 20-second walkthrough covering the 4 river basins, historical flood replay mode, and 2-segment multilingual village SMS.
+> **[Watch on YouTube](https://www.youtube.com/watch?v=07fBYpl5-EI)** &bull; **[Download / Play Inline MP4 (`jalsanket.mp4`)](https://github.com/Soumadipta-Konar/jalsanket/blob/main/jalsanket.mp4)** — 84-second walkthrough covering all 4 river basins, Darakeswar sudden-surge disclosures, 2010–2026 Walk-Forward past-flood replay, and 5-language 134-char village SMS alerts.
 
 <p align="center">
   <img src="https://readme-typing-svg.demolab.com/?font=JetBrains+Mono&size=15&pause=1300&color=38BDF8&center=true&vCenter=true&width=880&lines=1-3+Day+River+Discharge+Forecasts+(t%2B1d%2C+t%2B2d%2C+t%2B3d)+for+Kosi%2C+Gandak%2C+Darakeswar+%26+Damodar;31+Causal+Features+(%E2%89%A4+t)+%2B+Walk-Forward+(2010-2026)+%2B+LOYO+CV;Monotonic+Non-Crossing+%5Bp10%2C+p90%5D+Uncertainty+Ribbons+%26+Persistence+%2B+Ridge+Baselines;4-Tab+PWA+UI+(EN%2FHI%2FBN)+%2B+UCS-2+Safe+Village+SMS+(%E2%89%A4134+chars)+in+5+Languages" alt="JalSanket Typing Highlights">
